@@ -1,20 +1,20 @@
 import json
-import os
+import logging
 import re
 import uuid
 from pathlib import Path
-from typing import Any
 
 from docx import Document
-from docx.shared import Inches, Pt, RGBColor
-from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
 from backend.app.db.models import (
     Chunk,
     Paper,
@@ -105,12 +105,15 @@ def get_paper_sections(db: Session, paper_id: str, user_id: str) -> PaperSection
         for sec in sections:
             # Count chunks belonging to this section
             sec_chunks = [
-                c for c in chunks
+                c
+                for c in chunks
                 if c.section.lower() == sec.section.lower()
                 or (c.page_start >= sec.page_start and c.page_end <= sec.page_end)
             ]
             text_len = len(sec.text or "")
-            quality = "complete" if (len(sec_chunks) > 0 and text_len > 100) else ("sparse" if text_len > 0 else "empty")
+            quality = (
+                "complete" if (len(sec_chunks) > 0 and text_len > 100) else ("sparse" if text_len > 0 else "empty")
+            )
             preview = (sec.text or "")[:180].strip()
             if not preview and sec_chunks:
                 preview = sec_chunks[0].text[:180].strip()
@@ -152,39 +155,20 @@ def get_paper_sections(db: Session, paper_id: str, user_id: str) -> PaperSection
 
     return PaperSectionsResponse(
         paper_id=paper.id,
-        paper_title=paper.title,
+        paper_title=paper.title or paper.original_filename or "Paper",
         total_sections=len(section_items),
         sections=section_items,
     )
 
 
-def generate_paper_summary(
-    db: Session, paper_id: str, style: SummaryStyle, user_id: str
-) -> PaperSummaryResponse:
+SUMMARY_CONFIG_VERSION = "2.0"
+
+
+def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user_id: str) -> PaperSummaryResponse:
     paper = _ensure_paper_access(db, paper_id, user_id)
-
-    # Check database cache
-    cached_stmt = select(PaperSummary).where(
-        PaperSummary.paper_id == paper_id,
-        PaperSummary.style == style,
-    )
-    cached = db.scalar(cached_stmt)
-    if cached:
-        try:
-            cached_data = json.loads(cached.summary_json)
-            return PaperSummaryResponse(
-                paper_id=paper.id,
-                paper_title=paper.title,
-                style=style,
-                overview=cached.overview,
-                points=[SummaryPoint(**p) for p in cached_data["points"]],
-                cached=True,
-                generated_at=cached.updated_at,
-            )
-        except Exception:
-            pass  # regenerate if corrupt
-
     run_id = paper.published_run_id or paper.current_run_id or ""
+    resolved_title = paper.title or paper.original_filename or "Paper"
+
     chunk_stmt = (
         select(Chunk)
         .where(
@@ -196,17 +180,54 @@ def generate_paper_summary(
         .order_by(Chunk.chunk_index.asc())
     )
     chunks = list(db.scalars(chunk_stmt).all())
+    eligible_chunk_ids = [c.id for c in chunks]
+
+    # Check database cache
+    cached_stmt = select(PaperSummary).where(
+        PaperSummary.paper_id == paper_id,
+        PaperSummary.style == style,
+    )
+    cached = db.scalar(cached_stmt)
+    if cached:
+        try:
+            cached_data = json.loads(cached.summary_json)
+            if (
+                cached_data.get("run_id") == run_id
+                and cached_data.get("config_version") == SUMMARY_CONFIG_VERSION
+                and cached_data.get("chunk_ids") == eligible_chunk_ids
+            ):
+                return PaperSummaryResponse(
+                    paper_id=paper.id,
+                    paper_title=resolved_title,
+                    style=style,
+                    overview=cached.overview,
+                    points=[SummaryPoint(**p) for p in cached_data["points"]],
+                    cached=True,
+                    generated_at=cached.updated_at,
+                )
+        except Exception:
+            pass  # regenerate if corrupt or stale
+
+    def _extract_overview(sel_chunks: list[Chunk], default_tag: str) -> str:
+        for c in sel_chunks:
+            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", c.text) if len(s.strip()) > 35]
+            if sents:
+                return sents[0]
+        if sel_chunks and sel_chunks[0].text:
+            return sel_chunks[0].text[:180].strip()
+        return f"{default_tag} overview of {resolved_title}."
 
     # Build structured summary points based on style
     points: list[SummaryPoint] = []
     overview = ""
 
     if style == "simple":
-        overview = f"High-level executive overview of '{paper.title}', summarizing the core research contribution, problem context, and practical significance."
         # Pull from abstract/introduction/conclusion
         rel_chunks = [c for c in chunks if any(k in c.section.lower() for k in ["abstract", "intro", "conclusion"])]
         if not rel_chunks:
             rel_chunks = chunks[:3]
+
+        overview = _extract_overview(rel_chunks, "Executive")
 
         for idx, chunk in enumerate(rel_chunks[:3], start=1):
             sentences = [s.strip() for s in re.split(r"[.!?]\s+", chunk.text) if len(s.strip()) > 30]
@@ -231,10 +252,15 @@ def generate_paper_summary(
             )
 
     elif style == "technical":
-        overview = f"In-depth technical analysis of '{paper.title}' covering algorithmic formulation, design decisions, and system architecture."
-        tech_chunks = [c for c in chunks if any(k in c.section.lower() for k in ["method", "architecture", "model", "approach", "formulation"])]
+        tech_chunks = [
+            c
+            for c in chunks
+            if any(k in c.section.lower() for k in ["method", "architecture", "model", "approach", "formulation"])
+        ]
         if not tech_chunks:
             tech_chunks = chunks[:4]
+
+        overview = _extract_overview(tech_chunks, "Technical")
 
         for idx, chunk in enumerate(tech_chunks[:4], start=1):
             sentences = [s.strip() for s in re.split(r"[.!?]\s+", chunk.text) if len(s.strip()) > 30]
@@ -259,10 +285,15 @@ def generate_paper_summary(
             )
 
     elif style == "methodology":
-        overview = f"Methodological review of '{paper.title}', detailing experimental setup, data curation, hyperparameter configurations, and evaluation baselines."
-        method_chunks = [c for c in chunks if any(k in c.section.lower() for k in ["method", "experiment", "dataset", "setup", "training"])]
+        method_chunks = [
+            c
+            for c in chunks
+            if any(k in c.section.lower() for k in ["method", "experiment", "dataset", "setup", "training"])
+        ]
         if not method_chunks:
             method_chunks = chunks[1:4] if len(chunks) >= 4 else chunks
+
+        overview = _extract_overview(method_chunks, "Methodological")
 
         for idx, chunk in enumerate(method_chunks[:3], start=1):
             sentences = [s.strip() for s in re.split(r"[.!?]\s+", chunk.text) if len(s.strip()) > 30]
@@ -287,10 +318,15 @@ def generate_paper_summary(
             )
 
     else:  # results
-        overview = f"Quantitative benchmark analysis and empirical outcomes documented in '{paper.title}'."
-        res_chunks = [c for c in chunks if any(k in c.section.lower() for k in ["result", "eval", "table", "finding", "discussion"])]
+        res_chunks = [
+            c
+            for c in chunks
+            if any(k in c.section.lower() for k in ["result", "eval", "table", "finding", "discussion"])
+        ]
         if not res_chunks:
             res_chunks = chunks[-3:] if len(chunks) >= 3 else chunks
+
+        overview = _extract_overview(res_chunks, "Empirical")
 
         for idx, chunk in enumerate(res_chunks[:3], start=1):
             sentences = [s.strip() for s in re.split(r"[.!?]\s+", chunk.text) if len(s.strip()) > 30]
@@ -316,6 +352,9 @@ def generate_paper_summary(
 
     now = utcnow_iso()
     summary_data = {
+        "run_id": run_id,
+        "config_version": SUMMARY_CONFIG_VERSION,
+        "chunk_ids": eligible_chunk_ids,
         "overview": overview,
         "points": [p.model_dump() for p in points],
     }
@@ -340,7 +379,7 @@ def generate_paper_summary(
 
     return PaperSummaryResponse(
         paper_id=paper.id,
-        paper_title=paper.title,
+        paper_title=resolved_title,
         style=style,
         overview=overview,
         points=points,
@@ -355,19 +394,33 @@ def compare_papers(
     _ensure_workspace_access(db, workspace_id, user_id)
     paper_a = _ensure_paper_access(db, paper_a_id, user_id)
     paper_b = _ensure_paper_access(db, paper_b_id, user_id)
+    if paper_a.workspace_id != workspace_id or paper_b.workspace_id != workspace_id:
+        raise HTTPException(status_code=400, detail="Both papers must belong to the requested workspace.")
+    run_a = paper_a.published_run_id or paper_a.current_run_id or ""
+    run_b = paper_b.published_run_id or paper_b.current_run_id or ""
 
-    # Fetch chunks for both papers
+    # Fetch chunks scoped to active run for both papers
     chunks_a = list(
         db.scalars(
             select(Chunk)
-            .where(Chunk.paper_id == paper_a_id, Chunk.is_deleted == 0, Chunk.is_excluded == 0)
+            .where(
+                Chunk.paper_id == paper_a_id,
+                Chunk.run_id == run_a,
+                Chunk.is_deleted == 0,
+                Chunk.is_excluded == 0,
+            )
             .order_by(Chunk.chunk_index.asc())
         ).all()
     )
     chunks_b = list(
         db.scalars(
             select(Chunk)
-            .where(Chunk.paper_id == paper_b_id, Chunk.is_deleted == 0, Chunk.is_excluded == 0)
+            .where(
+                Chunk.paper_id == paper_b_id,
+                Chunk.run_id == run_b,
+                Chunk.is_deleted == 0,
+                Chunk.is_excluded == 0,
+            )
             .order_by(Chunk.chunk_index.asc())
         ).all()
     )
@@ -379,44 +432,221 @@ def compare_papers(
         ("limitations", "Limitations, Complexity & Assumptions", ["discussion", "limit", "conclusion"]),
     ]
 
+    stops = {
+        "the",
+        "and",
+        "in",
+        "of",
+        "to",
+        "a",
+        "an",
+        "is",
+        "for",
+        "with",
+        "by",
+        "on",
+        "as",
+        "at",
+        "this",
+        "that",
+        "from",
+        "are",
+        "were",
+    }
+    objective_chunks_a = [c for c in chunks_a if any(k in c.section.lower() for k in ["abstract", "intro"])]
+    objective_chunks_b = [c for c in chunks_b if any(k in c.section.lower() for k in ["abstract", "intro"])]
+    objective_words_a = set(re.findall(r"\w+", " ".join(c.text for c in objective_chunks_a).lower())) - stops
+    objective_words_b = set(re.findall(r"\w+", " ".join(c.text for c in objective_chunks_b).lower())) - stops
+    objective_overlap = objective_words_a & objective_words_b
+
+    generic_results_stops = {
+        "results",
+        "result",
+        "report",
+        "reports",
+        "reported",
+        "study",
+        "studies",
+        "paper",
+        "papers",
+        "table",
+        "tables",
+        "figure",
+        "figures",
+        "model",
+        "models",
+        "method",
+        "methods",
+        "data",
+        "dataset",
+        "datasets",
+        "experiment",
+        "experiments",
+        "experimental",
+        "evaluation",
+        "evaluate",
+        "evaluated",
+        "performance",
+        "proposed",
+        "propose",
+        "approach",
+        "system",
+        "systems",
+        "using",
+        "used",
+        "based",
+        "show",
+        "shows",
+        "shown",
+        "demonstrate",
+        "demonstrates",
+        "demonstrated",
+        "observe",
+        "observed",
+        "achieve",
+        "achieves",
+        "achieved",
+        "value",
+        "values",
+        "score",
+        "scores",
+        "section",
+        "compare",
+        "compared",
+        "comparison",
+        "higher",
+        "lower",
+        "better",
+        "outperforms",
+        "baseline",
+        "baselines",
+        "our",
+        "we",
+        "their",
+        "its",
+        "strong",
+        "significant",
+        "significantly",
+        "high",
+        "low",
+        "good",
+        "best",
+        "well",
+        "large",
+        "small",
+        "new",
+        "novel",
+        "across",
+        "between",
+        "under",
+        "over",
+        "both",
+        "more",
+        "most",
+        "than",
+        "also",
+        "only",
+        "however",
+        "while",
+    }
+    overlap_stops = stops | generic_results_stops
+
     dimension_cells: list[ComparisonDimensionCell] = []
 
     for dim_id, dim_name, keywords in dimensions_meta:
-        rel_a = [c for c in chunks_a if any(k in c.section.lower() for k in keywords)] or chunks_a[:2]
-        rel_b = [c for c in chunks_b if any(k in c.section.lower() for k in keywords)] or chunks_b[:2]
+        dimension_chunks_a = [c for c in chunks_a if any(k in c.section.lower() for k in keywords)]
+        dimension_chunks_b = [c for c in chunks_b if any(k in c.section.lower() for k in keywords)]
+        rel_a = dimension_chunks_a or chunks_a[:2]
+        rel_b = dimension_chunks_b or chunks_b[:2]
 
         chunk_a = rel_a[0] if rel_a else None
         chunk_b = rel_b[0] if rel_b else None
+        best_overlap: set[str] = set()
+        if dimension_chunks_a and dimension_chunks_b:
+            best_score = -1
+            for ca in dimension_chunks_a:
+                wa = set(re.findall(r"\w+", ca.text.lower()))
+                for cb in dimension_chunks_b:
+                    wb = set(re.findall(r"\w+", cb.text.lower()))
+                    ov = (wa & wb) - overlap_stops
+                    if len(ov) > best_score:
+                        best_score = len(ov)
+                        chunk_a = ca
+                        chunk_b = cb
+                        best_overlap = ov
 
         claim_a = (chunk_a.text[:160].strip() + "...") if chunk_a else "No recorded data"
         claim_b = (chunk_b.text[:160].strip() + "...") if chunk_b else "No recorded data"
 
-        cites_a = [
-            SummaryCitation(
-                citation_id=1,
-                paper_id=paper_a.id,
-                paper_title=paper_a.title,
-                page_number=chunk_a.page_start,
-                section_title=chunk_a.section.replace("_", " ").capitalize(),
-                quote=chunk_a.text[:80].strip(),
-            )
-        ] if chunk_a else []
+        cites_a = (
+            [
+                SummaryCitation(
+                    citation_id=1,
+                    paper_id=paper_a.id,
+                    paper_title=paper_a.title,
+                    page_number=chunk_a.page_start,
+                    section_title=chunk_a.section.replace("_", " ").capitalize(),
+                    quote=chunk_a.text[:80].strip(),
+                )
+            ]
+            if chunk_a
+            else []
+        )
 
-        cites_b = [
-            SummaryCitation(
-                citation_id=2,
-                paper_id=paper_b.id,
-                paper_title=paper_b.title,
-                page_number=chunk_b.page_start,
-                section_title=chunk_b.section.replace("_", " ").capitalize(),
-                quote=chunk_b.text[:80].strip(),
-            )
-        ] if chunk_b else []
+        cites_b = (
+            [
+                SummaryCitation(
+                    citation_id=2,
+                    paper_id=paper_b.id,
+                    paper_title=paper_b.title,
+                    page_number=chunk_b.page_start,
+                    section_title=chunk_b.section.replace("_", " ").capitalize(),
+                    quote=chunk_b.text[:80].strip(),
+                )
+            ]
+            if chunk_b
+            else []
+        )
 
-        # Determine comparable status
-        if chunk_a and chunk_b:
-            status = "comparable" if dim_id in ["objectives", "methodology"] else "partially_comparable"
-            notes = f"Both studies examine relevant paradigms; '{paper_a.title}' contrasts with '{paper_b.title}' in model assumptions and dataset scope."
+        # Determine comparability from matching dimension evidence, not fallback excerpts.
+        if not dimension_chunks_a or not dimension_chunks_b:
+            missing_papers = []
+            if not dimension_chunks_a:
+                missing_papers.append("Paper A")
+            if not dimension_chunks_b:
+                missing_papers.append("Paper B")
+            status = "non_comparable"
+            notes = (
+                f"No meaningful topical or methodological overlap can be established because "
+                f"{dim_name.lower()} evidence is missing for {' and '.join(missing_papers)}; "
+                "the available excerpt cannot establish a direct comparison."
+            )
+        elif chunk_a and chunk_b:
+            content_overlap = best_overlap
+            if len(content_overlap) >= 3:
+                status = "comparable"
+                notes = f"Both studies examine relevant paradigms; shared topical terms: {', '.join(sorted(content_overlap)[:3])}."
+            elif len(content_overlap) > 0:
+                status = "partially_comparable"
+                notes = f"Limited topical overlap between '{paper_a.title}' and '{paper_b.title}'; shared terms: {', '.join(sorted(content_overlap)[:3])}."
+            elif len(objective_overlap) >= 3:
+                status = "non_comparable"
+                notes = (
+                    "A shared research objective is established, but these dimension excerpts have no direct "
+                    "topical overlap."
+                )
+            elif objective_overlap:
+                status = "non_comparable"
+                notes = (
+                    f"Limited objective overlap ({', '.join(sorted(objective_overlap)[:3])}); "
+                    "these dimension excerpts show no direct topical overlap."
+                )
+            else:
+                status = "non_comparable"
+                notes = (
+                    f"No meaningful topical or methodological overlap detected; the excerpts indicate different "
+                    f"research domains between '{paper_a.title}' and '{paper_b.title}'."
+                )
         else:
             status = "non_comparable"
             notes = "Insufficient extracted evidence in one of the documents to establish a verifiable empirical comparison."
@@ -434,15 +664,54 @@ def compare_papers(
             )
         )
 
+    status_counts = {
+        status: sum(1 for cell in dimension_cells if cell.comparable_status == status)
+        for status in ("comparable", "partially_comparable", "non_comparable")
+    }
+    overall_synthesis = (
+        "Dimension-level evidence: "
+        f"{status_counts['comparable']} comparable, "
+        f"{status_counts['partially_comparable']} partially comparable, and "
+        f"{status_counts['non_comparable']} non-comparable dimensions."
+    )
+    if status_counts["comparable"] == 0 and status_counts["partially_comparable"] == 0:
+        dimension_summary = "Non-comparable across all dimensions based on dimension-specific evidence."
+    elif status_counts["non_comparable"] == 0 and status_counts["partially_comparable"] == 0:
+        dimension_summary = "Direct comparison is supported across all dimensions."
+    else:
+        dimension_summary = "Comparability varies by dimension-specific evidence."
+    if not objective_chunks_a or not objective_chunks_b:
+        missing_obj = []
+        if not objective_chunks_a:
+            missing_obj.append("Paper A")
+        if not objective_chunks_b:
+            missing_obj.append("Paper B")
+        objective_summary = f"Objective overlap: evidence is missing from {' and '.join(missing_obj)}."
+    elif len(objective_overlap) >= 3:
+        objective_summary = (
+            "Objective overlap: shared research-objective terms were found; "
+            "this does not change the dimension-specific statuses."
+        )
+    elif objective_overlap:
+        objective_summary = (
+            f"Objective overlap: limited shared terms ({', '.join(sorted(objective_overlap)[:3])}); "
+            "this does not change the dimension-specific statuses."
+        )
+    else:
+        objective_summary = (
+            "Objective overlap: no shared terms were found; dimension-specific statuses are reported separately."
+        )
+    comparability_summary = f"{dimension_summary} {objective_summary}"
+
     return ComparisonMatrixResponse(
         workspace_id=workspace_id,
         paper_a_id=paper_a.id,
-        paper_a_title=paper_a.title,
+        paper_a_title=paper_a.title or paper_a.original_filename or "Paper A",
         paper_b_id=paper_b.id,
-        paper_b_title=paper_b.title,
+        paper_b_title=paper_b.title or paper_b.original_filename or "Paper B",
         dimensions=dimension_cells,
-        overall_synthesis=f"Comparative synthesis between '{paper_a.title}' and '{paper_b.title}'. Both papers present verifiable scientific contributions with traceable citations.",
-        comparability_summary="Direct comparison feasible across primary objectives and experimental methods; evaluate hardware differences for empirical metrics.",
+        overall_synthesis=overall_synthesis,
+        comparability_summary=comparability_summary,
     )
 
 
@@ -464,51 +733,73 @@ def extract_experiments(db: Session, paper_id: str, user_id: str) -> ExperimentE
 
     # Look for experimental/results chunks
     exp_chunks = [
-        c for c in chunks
+        c
+        for c in chunks
         if any(k in c.section.lower() for k in ["experiment", "result", "eval", "benchmark", "setup", "method"])
     ]
 
     records: list[ExperimentRecord] = []
 
-    # Regex patterns for metrics: e.g. "82.5%", "0.816", "BLEU 28.4", "accuracy: 94%"
-    metric_pat = re.compile(r"(\b\w+[\s\w]*\b)[:=\s]+([0-9]+\.?[0-9]*)\s*(%|ms|s|F1|points|BLEU)?", re.IGNORECASE)
+    # Regex patterns for genuine quantitative metrics
+    metric_pat = re.compile(
+        r"\b(accuracy|precision|recall|f1(?:-score)?|bleu|rouge|loss|perplexity|error rate|auc|roc-auc|map|mrr|latency|throughput|ndcg)(?:\s+(?:score|rate))?(?:[:=\s]+|(?:(?:\s+(?:is|was|of|reached|attained|yields|yielded|measures|measured))\s+))((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\s*(samples/s|%|ms|s|points)?(?![\w,]|\.\d)",
+        re.IGNORECASE,
+    )
 
-    for idx, c in enumerate(exp_chunks[:4], start=1):
+    for idx, c in enumerate(exp_chunks, start=1):
+        if len(records) >= 4:
+            break
         found_metrics: list[ExperimentMetric] = []
         for match in metric_pat.finditer(c.text):
             m_name = match.group(1).strip()
-            val = match.group(2).strip()
+            val = match.group(2).replace(",", "").strip()
             unit = match.group(3)
-            # filter out non-metric false positives like chapter numbers
-            if len(m_name) > 3 and not m_name.lower().startswith("section") and not m_name.lower().startswith("page"):
-                found_metrics.append(
-                    ExperimentMetric(
-                        metric_name=m_name[:40],
-                        value=val,
-                        unit=unit,
-                        raw_excerpt=match.group(0),
-                    )
+            found_metrics.append(
+                ExperimentMetric(
+                    metric_name=m_name.upper()
+                    if m_name.lower() in ["bleu", "rouge", "auc", "mrr", "ndcg", "f1"]
+                    else m_name.capitalize(),
+                    value=val,
+                    unit=unit,
+                    raw_excerpt=match.group(0),
                 )
+            )
             if len(found_metrics) >= 3:
                 break
 
-        if found_metrics or "method" in c.section.lower() or "result" in c.section.lower():
+        # Only register an experiment record when real quantitative metrics were detected
+        if found_metrics:
+            # Extract actual conditions if stated in the text
+            conditions: dict[str, str] = {}
+            for cond_label, pattern in [
+                ("Batch Size", r"\bbatch\s*size[:=\s]+(\d+)\b"),
+                ("Learning Rate", r"\blearning\s*rate[:=\s]+([0-9.e-]+)\b"),
+                ("Epochs", r"\bepochs?[:=\s]+(\d+)\b"),
+                ("Optimizer", r"\boptimizer(?:\s+(?:is|was)\s+|[:=\s]+)([A-Za-z0-9_-]+)\b"),
+            ]:
+                match_cond = re.search(pattern, c.text, re.IGNORECASE)
+                if match_cond:
+                    conditions[cond_label] = match_cond.group(1)
+
+            # Check if limitation is mentioned in text
+            lim_match = re.search(
+                r"\b(limitation|caveat|constraint|restricted to|bottleneck|weakness)\b[^.!?]*[.!?]",
+                c.text,
+                re.IGNORECASE,
+            )
+            limitation_text = (
+                lim_match.group(0).strip() if lim_match else "No explicit limitations documented in excerpt."
+            )
+
             records.append(
                 ExperimentRecord(
                     experiment_id=f"exp-{paper_id[:8]}-{idx}",
                     paper_id=paper_id,
                     task="Empirical Evaluation & Performance",
                     method=c.section.replace("_", " ").capitalize(),
-                    conditions={"Hardware": "Local CPU/GPU", "Batch Size": "Pinned Standard"},
-                    metrics=found_metrics if found_metrics else [
-                        ExperimentMetric(
-                            metric_name="Evaluated Passages",
-                            value=str(c.token_count),
-                            unit="tokens",
-                            raw_excerpt=f"{c.token_count} tokens processed",
-                        )
-                    ],
-                    limitations="Evaluated within bounded test splits as described in source text.",
+                    conditions=conditions,
+                    metrics=found_metrics,
+                    limitations=limitation_text,
                     provenance=SummaryCitation(
                         citation_id=idx,
                         paper_id=paper.id,
@@ -524,7 +815,7 @@ def extract_experiments(db: Session, paper_id: str, user_id: str) -> ExperimentE
 
     return ExperimentExtractResponse(
         paper_id=paper.id,
-        paper_title=paper.title,
+        paper_title=paper.title or paper.original_filename or "Paper",
         status=status,
         experiments=records,
     )
@@ -542,8 +833,16 @@ def generate_docx_report(
     data_dir: Path | None = None,
 ) -> ReportStatusResponse:
     workspace = _ensure_workspace_access(db, workspace_id, user_id)
+    for paper_id in paper_ids:
+        paper = _ensure_paper_access(db, paper_id, user_id)
+        if paper.workspace_id != workspace_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Every report paper must belong to the requested workspace.",
+            )
     reports_dir = _get_reports_dir(data_dir)
 
+    safe_title = (title or "").strip() or "Research Intelligence Synthesis Report"
     report_id = str(uuid.uuid4())
     now = utcnow_iso()
 
@@ -551,7 +850,7 @@ def generate_docx_report(
     report_record = Report(
         id=report_id,
         workspace_id=workspace_id,
-        title=title,
+        title=safe_title,
         summary_style=summary_style,
         paper_ids_json=json.dumps(paper_ids),
         status="generating",
@@ -564,11 +863,9 @@ def generate_docx_report(
     doc = Document()
 
     # Title & Subtitle
-    h_title = doc.add_heading(title, level=0)
+    h_title = doc.add_heading(safe_title, level=0)
     h_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_sub = doc.add_paragraph(
-        f"Generated by ResearchMind AI | Workspace: {workspace.name} | Date: {now[:10]}"
-    )
+    p_sub = doc.add_paragraph(f"Generated by ResearchMind AI | Workspace: {workspace.name} | Date: {now[:10]}")
     p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
     doc.add_paragraph()
 
@@ -585,7 +882,18 @@ def generate_docx_report(
         try:
             summary = generate_paper_summary(db, pid, summary_style, user_id)
             doc.add_heading(f"Paper: {summary.paper_title}", level=2)
-            doc.add_paragraph(summary.overview)
+            overview_citation = next(
+                (citation for point in summary.points for citation in point.citations if citation.quote),
+                None,
+            )
+            if overview_citation:
+                overview_ref = overview_citation.model_copy(deep=True)
+                overview_ref.citation_id = cite_counter
+                cite_counter += 1
+                all_citations.append(overview_ref)
+                doc.add_paragraph(f"{overview_ref.quote} [{overview_ref.citation_id}]")
+            else:
+                doc.add_paragraph("No cited source excerpt was available for the overview.")
             for pt in summary.points:
                 p = doc.add_paragraph(style="List Bullet")
                 p.add_run(f"{pt.heading}: ").bold = True
@@ -601,31 +909,36 @@ def generate_docx_report(
     # 2. Cross-Paper Comparison Matrix
     if include_comparison and len(paper_ids) >= 2:
         doc.add_heading("2. Cross-Paper Comparison Matrix", level=1)
-        matrix = compare_papers(db, workspace_id, paper_ids[0], paper_ids[1], user_id)
-        doc.add_paragraph(matrix.overall_synthesis)
+        try:
+            matrix = compare_papers(db, workspace_id, paper_ids[0], paper_ids[1], user_id)
+            doc.add_paragraph(matrix.overall_synthesis)
 
-        table = doc.add_table(rows=1, cols=4)
-        table.alignment = WD_TABLE_ALIGNMENT.CENTER
-        table.style = "Table Grid"
-        hdr_cells = table.rows[0].cells
-        hdr_cells[0].text = "Dimension"
-        hdr_cells[1].text = f"Paper A: {matrix.paper_a_title[:30]}"
-        hdr_cells[2].text = f"Paper B: {matrix.paper_b_title[:30]}"
-        hdr_cells[3].text = "Synthesis & Status"
+            table = doc.add_table(rows=1, cols=4)
+            table.alignment = WD_TABLE_ALIGNMENT.CENTER
+            table.style = "Table Grid"
+            hdr_cells = table.rows[0].cells
+            hdr_cells[0].text = "Dimension"
+            hdr_cells[1].text = f"Paper A: {(matrix.paper_a_title or 'Paper A')[:30]}"
+            hdr_cells[2].text = f"Paper B: {(matrix.paper_b_title or 'Paper B')[:30]}"
+            hdr_cells[3].text = "Synthesis & Status"
 
-        for cell in hdr_cells:
-            for p in cell.paragraphs:
-                for run in p.runs:
-                    run.bold = True
+            for cell in hdr_cells:
+                for p in cell.paragraphs:
+                    for run in p.runs:
+                        run.bold = True
 
-        for dim in matrix.dimensions:
-            row_cells = table.add_row().cells
-            row_cells[0].text = dim.dimension_name
-            row_cells[1].text = dim.paper_a_claim
-            row_cells[2].text = dim.paper_b_claim
-            row_cells[3].text = f"[{dim.comparable_status.upper()}] {dim.synthesis_notes}"
+            for dim in matrix.dimensions:
+                row_cells = table.add_row().cells
+                row_cells[0].text = dim.dimension_name
+                row_cells[1].text = dim.paper_a_claim
+                row_cells[2].text = dim.paper_b_claim
+                row_cells[3].text = f"[{dim.comparable_status.upper()}] {dim.synthesis_notes}"
 
-        doc.add_paragraph()
+            doc.add_paragraph()
+        except Exception as cmp_err:
+            db.rollback()
+            logger.error("Report comparison matrix generation failed: %s", cmp_err, exc_info=True)
+            doc.add_paragraph("Comparison matrix is unavailable for the selected documents.")
 
     # 3. Verified Experimental Findings
     if include_experiments:
@@ -640,7 +953,7 @@ def generate_docx_report(
         e_hdr = exp_table.rows[0].cells
         e_hdr[0].text = "Paper Title"
         e_hdr[1].text = "Task & Section"
-        e_hdr[2].text = "Hardware / Environment"
+        e_hdr[2].text = "Experiment Conditions"
         e_hdr[3].text = "Measured Metrics"
         e_hdr[4].text = "Provenance"
 
@@ -654,7 +967,7 @@ def generate_docx_report(
                 exp_res = extract_experiments(db, pid, user_id)
                 for rec in exp_res.experiments:
                     r_cells = exp_table.add_row().cells
-                    r_cells[0].text = exp_res.paper_title[:30]
+                    r_cells[0].text = (exp_res.paper_title or "Paper")[:30]
                     r_cells[1].text = f"{rec.task}\n({rec.method})"
                     conds_str = ", ".join(f"{k}: {v}" for k, v in rec.conditions.items())
                     r_cells[2].text = conds_str
@@ -678,8 +991,8 @@ def generate_docx_report(
         for c in all_citations:
             p = doc.add_paragraph()
             p.add_run(f"[{c.citation_id}] ").bold = True
-            p.add_run(f"{c.paper_title}, Section: {c.section_title}, Page {c.page_number}.\n")
-            p.add_run(f'"{c.quote}"').italic = True
+            p.add_run(f"{c.paper_title or 'Paper'}, Section: {c.section_title or 'Unknown'}, Page {c.page_number}.\n")
+            p.add_run(f'"{c.quote or ""}"').italic = True
     else:
         doc.add_paragraph("No citations required for the selected scope.")
 
@@ -687,17 +1000,22 @@ def generate_docx_report(
     out_path = reports_dir / f"{report_id}.docx"
     doc.save(str(out_path))
 
-    file_size = out_path.stat().st_size
-    report_record.storage_path = str(out_path)
-    report_record.file_size_bytes = file_size
-    report_record.status = "completed"
-    report_record.completed_at = utcnow_iso()
-    db.commit()
+    try:
+        file_size = out_path.stat().st_size
+        report_record.storage_path = str(out_path)
+        report_record.file_size_bytes = file_size
+        report_record.status = "completed"
+        report_record.completed_at = utcnow_iso()
+        db.commit()
+    except Exception:
+        db.rollback()
+        out_path.unlink(missing_ok=True)
+        raise
 
     return ReportStatusResponse(
         report_id=report_id,
         workspace_id=workspace_id,
-        title=title,
+        title=safe_title,
         summary_style=summary_style,
         status="completed",
         file_size_bytes=file_size,
@@ -706,9 +1024,7 @@ def generate_docx_report(
     )
 
 
-def download_docx_report(
-    db: Session, report_id: str, user_id: str, data_dir: Path | None = None
-) -> FileResponse:
+def download_docx_report(db: Session, report_id: str, user_id: str, data_dir: Path | None = None) -> FileResponse:
     stmt = (
         select(Report)
         .join(Workspace, Report.workspace_id == Workspace.id)
@@ -730,7 +1046,8 @@ def download_docx_report(
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="Report file not found on disk")
 
-    safe_filename = re.sub(r"[^\w\s-]", "", report.title).strip().replace(" ", "_") + ".docx"
+    clean_title = re.sub(r"[^\w\s-]", "", report.title or "report").strip().replace(" ", "_")
+    safe_filename = (clean_title or "report") + ".docx"
 
     return FileResponse(
         path=str(file_path),
