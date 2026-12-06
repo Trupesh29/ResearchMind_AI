@@ -1,3 +1,7 @@
+from backend.app.core.runtime_profile import apply_cpu_thread_limits
+
+apply_cpu_thread_limits()
+
 import logging
 import time
 import uuid
