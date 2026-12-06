@@ -7,7 +7,6 @@ official test split remains completely untouched during baseline fitting.
 
 import hashlib
 import json
-import os
 import sys
 from collections import Counter
 from pathlib import Path
