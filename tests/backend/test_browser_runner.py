@@ -35,12 +35,20 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from run_browser_verification import (  # noqa: E402
+    REQUIRED_WEEK6_JOURNEYS,
+    REQUIRED_WEEK6_RECOVERIES,
     check_late_response_isolation,
+    check_workspace_delayed_retrieval_isolation,
     compute_local_database_identity,
     drain_worker_engine,
     evaluate_acceptance,
+    is_planned_request_cancellation,
+    is_expected_not_found_request,
+    is_expected_simulation_console_error,
+    is_expected_simulation_request,
     main,
     make_search_predicate,
+    runner_runtime_profile,
     seed_additional_chunks,
     verify_disposable_database_ownership,
 )
@@ -465,8 +473,85 @@ def wait_until_dead(pid: int, timeout: float = 3.0) -> bool:
     while time.time() - start < timeout:
         if not is_process_running(pid):
             return True
-        time.sleep(0.05)
+        time.sleep(0.1)
     return not is_process_running(pid)
+
+
+# Bounded outer timeout for wrapper tests using -TimeoutSeconds 5:
+# outer pwsh (~3s) + port checks (~1s) + 2x inner pwsh/server startup & readiness (~7s)
+# + runner pwsh (~3s) + Stop-OwnedProcessTree cleanup (~3s) + Windows CPU contention margin (~13s).
+SUITE_OUTER_TIMEOUT_SECONDS = 30.0
+
+
+def _kill_process_tree(
+    pid: int,
+    failures: list[str] | None = None,
+    *,
+    process_group: bool = False,
+) -> None:
+    """Best-effort termination of a process and its descendants."""
+    if pid <= 0:
+        return
+    if sys.platform == "win32":
+        try:
+            subprocess.run(
+                ["taskkill.exe", "/PID", str(pid), "/T", "/F"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            if failures is not None:
+                failures.append(f"taskkill.exe failed for PID {pid}: {exc}")
+    else:
+        try:
+            if process_group:
+                os.killpg(pid, 9)
+            else:
+                os.kill(pid, 9)
+        except OSError:
+            pass
+
+
+def _run_suite_with_bounded_cleanup(
+    cmd: list[str],
+    *,
+    timeout_seconds: float = SUITE_OUTER_TIMEOUT_SECONDS,
+    pid_files: tuple[Path, ...] = (),
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run a suite command with bounded timeout, guaranteed child-tree cleanup, and retained diagnostics."""
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        start_new_session=(sys.platform != "win32"),
+    )
+    cleanup_failures: list[str] = []
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout_seconds)
+        return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+    except subprocess.TimeoutExpired as exc:
+        _kill_process_tree(proc.pid, cleanup_failures, process_group=(sys.platform != "win32"))
+        for pid_file in pid_files:
+            if pid_file.exists():
+                try:
+                    child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+                    _kill_process_tree(child_pid, cleanup_failures)
+                except (ValueError, OSError):
+                    pass
+        try:
+            out_text, err_text = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            out_text = (exc.stdout or "") if isinstance(exc.stdout, str) else (exc.stdout or b"").decode(errors="replace")
+            err_text = (exc.stderr or "") if isinstance(exc.stderr, str) else (exc.stderr or b"").decode(errors="replace")
+        cleanup_note = f"\nCLEANUP_FAILURES:\n{'; '.join(cleanup_failures)}" if cleanup_failures else ""
+        raise AssertionError(
+            f"Suite command timed out after {timeout_seconds:.1f}s.\n"
+            f"STDOUT:\n{out_text}\nSTDERR:\n{err_text}{cleanup_note}"
+        ) from exc
 
 
 def test_suite_rejects_occupied_port_without_touching_existing_server():
@@ -493,7 +578,10 @@ def test_suite_rejects_occupied_port_without_touching_existing_server():
             "-TimeoutSeconds",
             "2",
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        proc = _run_suite_with_bounded_cleanup(
+            cmd,
+            timeout_seconds=SUITE_OUTER_TIMEOUT_SECONDS,
+        )
 
         assert proc.returncode != 0
         assert f"Port {occupied_port} is already occupied" in (proc.stderr + proc.stdout)
@@ -624,7 +712,11 @@ time.sleep(60)
         "-TimeoutSeconds",
         "3",
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+    proc = _run_suite_with_bounded_cleanup(
+        cmd,
+        timeout_seconds=SUITE_OUTER_TIMEOUT_SECONDS,
+        pid_files=(parent_pid_file, child_pid_file),
+    )
     assert proc.returncode != 0
 
     assert parent_pid_file.exists(), "Backend parent PID file was not created by test fixture"
@@ -638,9 +730,7 @@ time.sleep(60)
 
     assert wait_until_dead(parent_pid), f"Backend parent PID {parent_pid} was not terminated by wrapper cleanup"
     if child_pid:
-        assert wait_until_dead(child_pid), (
-            f"Backend child PID {child_pid} was not terminated by wrapper tree cleanup"
-        )
+        assert wait_until_dead(child_pid), f"Backend child PID {child_pid} was not terminated by wrapper tree cleanup"
 
 
 def test_suite_runner_failure_terminates_owned_backend_and_frontend(tmp_path):
@@ -706,7 +796,11 @@ server.serve_forever()
         "-TimeoutSeconds",
         "5",
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+    proc = _run_suite_with_bounded_cleanup(
+        cmd,
+        timeout_seconds=SUITE_OUTER_TIMEOUT_SECONDS,
+        pid_files=(b_pid_file, f_pid_file),
+    )
 
     assert proc.returncode == 55, f"Expected exit code 55, got {proc.returncode}. Output: {proc.stdout} {proc.stderr}"
 
@@ -781,7 +875,11 @@ server.serve_forever()
         "-TimeoutSeconds",
         "5",
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+    proc = _run_suite_with_bounded_cleanup(
+        cmd,
+        timeout_seconds=SUITE_OUTER_TIMEOUT_SECONDS,
+        pid_files=(b_pid_file, f_pid_file),
+    )
 
     assert proc.returncode == 0
     assert b_pid_file.exists() and f_pid_file.exists()
@@ -841,7 +939,10 @@ def test_suite_unrelated_process_and_attached_server_remain_alive(tmp_path):
             "-RunnerCommand",
             "powershell -NoProfile -Command exit 0",
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        proc = _run_suite_with_bounded_cleanup(
+            cmd,
+            timeout_seconds=SUITE_OUTER_TIMEOUT_SECONDS,
+        )
         assert proc.returncode == 0
 
         # Unrelated process must still be running
@@ -858,6 +959,43 @@ def test_suite_unrelated_process_and_attached_server_remain_alive(tmp_path):
             unrelated_proc.wait()
         backend_server.shutdown()
         frontend_server.shutdown()
+
+
+def test_suite_timeout_cleans_up_owned_children_and_retains_diagnostics(tmp_path):
+    """On outer timeout, owned child processes must be terminated and stdout/stderr retained."""
+    child_pid_file = tmp_path / "timeout_child.pid"
+    desc_pid_file = tmp_path / "timeout_descendant.pid"
+    child_script = tmp_path / "slow_child.py"
+    child_script.write_text(
+        f"""
+import os, subprocess, sys, time
+print("diagnostic-before-sleep", flush=True)
+print("diagnostic-stderr-before-sleep", file=sys.stderr, flush=True)
+desc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+with open(r"{child_pid_file}", "w") as f:
+    f.write(str(os.getpid()))
+with open(r"{desc_pid_file}", "w") as f:
+    f.write(str(desc.pid))
+time.sleep(30)
+""",
+        encoding="utf-8",
+    )
+    cmd = [sys.executable, str(child_script)]
+    with pytest.raises(AssertionError) as exc_info:
+        _run_suite_with_bounded_cleanup(
+            cmd,
+            timeout_seconds=1.5,
+            pid_files=(child_pid_file, desc_pid_file),
+        )
+    msg = str(exc_info.value)
+    assert "timed out after 1.5s" in msg
+    assert "diagnostic-before-sleep" in msg
+    assert "diagnostic-stderr-before-sleep" in msg
+    assert child_pid_file.exists() and desc_pid_file.exists()
+    child_pid = int(child_pid_file.read_text(encoding="utf-8").strip())
+    desc_pid = int(desc_pid_file.read_text(encoding="utf-8").strip())
+    assert wait_until_dead(child_pid), f"Owned child PID {child_pid} leaked after timeout"
+    assert wait_until_dead(desc_pid), f"Owned descendant PID {desc_pid} leaked after timeout"
 
 
 def _run_in_same_powershell_driver(
@@ -1229,7 +1367,10 @@ def test_suite_attach_mode_rejects_non_disposable_target_for_phase2(tmp_path):
             "-FrontendPort",
             str(f_port),
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        proc = _run_suite_with_bounded_cleanup(
+            cmd,
+            timeout_seconds=SUITE_OUTER_TIMEOUT_SECONDS,
+        )
         assert proc.returncode != 0
         combined_output = proc.stdout + proc.stderr
         assert (
@@ -2526,3 +2667,376 @@ def test_evaluate_acceptance_viewports_horizontal_overflow_detection(valid_brows
     passed, failures, _ = evaluate_acceptance(res_mob_ov)
     assert passed is False
     assert any("mobile_375" in f for f in failures)
+
+
+def _build_valid_week6_acceptance() -> dict:
+    return {
+        "user_journeys": {k: True for k in REQUIRED_WEEK6_JOURNEYS},
+        "recoveries": {k: True for k in REQUIRED_WEEK6_RECOVERIES},
+    }
+
+
+def test_planned_cancellation_exemption_requires_exact_method_and_endpoint():
+    planned = {("POST", "/api/retrieval/query")}
+
+    assert is_planned_request_cancellation("POST", "http://127.0.0.1:8000/api/retrieval/query", planned)
+    assert not is_planned_request_cancellation("GET", "http://127.0.0.1:8000/api/retrieval/query", planned)
+    assert not is_planned_request_cancellation("POST", "http://127.0.0.1:8000/api/other", planned)
+
+
+def test_browser_exemptions_require_explicit_scope():
+    allowed = {("POST", "/api/retrieval/query")}
+    assert is_expected_simulation_request(
+        "POST",
+        "http://127.0.0.1:8000/api/retrieval/query",
+        allowed,
+    )
+    assert not is_expected_simulation_request(
+        "GET",
+        "http://127.0.0.1:8000/api/retrieval/query",
+        allowed,
+    )
+    assert is_expected_not_found_request("GET", "http://127.0.0.1:5173/non-existent-test-route")
+    assert not is_expected_not_found_request("GET", "http://127.0.0.1:5173/api/papers/123")
+
+
+def test_simulated_console_errors_require_an_exact_allowlisted_url():
+    allowed = {("GET", "/api/ready")}
+
+    assert is_expected_simulation_console_error(
+        "Failed to load resource: net::ERR_FAILED http://127.0.0.1:8000/api/ready",
+        allowed,
+    )
+    assert not is_expected_simulation_console_error(
+        "Failed to load resource: net::ERR_FAILED http://127.0.0.1:8000/api/ready-extra",
+        allowed,
+    )
+    assert not is_expected_simulation_console_error(
+        "Failed to load resource: net::ERR_FAILED",
+        allowed,
+    )
+    assert is_expected_simulation_console_error(
+        "Failed to load resource: http://127.0.0.1:8000/api/retrieval/query",
+        {("POST", "/api/retrieval/query")},
+    )
+
+
+def test_runner_runtime_profile_reads_runner_environment(monkeypatch):
+    monkeypatch.setenv("OPENBLAS_NUM_THREADS", "3")
+    profile = runner_runtime_profile()
+
+    assert profile["OPENBLAS_NUM_THREADS"] == "3"
+    assert "OMP_NUM_THREADS" in profile
+
+
+def test_present_week6_failed_recovery_always_fails_without_week6_requirement(valid_browser_results):
+    results = copy.deepcopy(valid_browser_results)
+    week6 = _build_valid_week6_acceptance()
+    week6["recoveries"]["backend_offline_reconnection"] = False
+    results["week6_acceptance"] = week6
+
+    passed, failures, criteria = evaluate_acceptance(results, require_week6=False)
+    assert passed is False
+    assert criteria["week6_interruption_recovery"] is False
+    assert any("backend_offline_reconnection" in failure for failure in failures)
+
+
+def test_evaluate_acceptance_week6_all_pass(valid_browser_results):
+    """Verifies that evaluate_acceptance passes when all required Week 6 journeys and recoveries evaluate to True."""
+    results = copy.deepcopy(valid_browser_results)
+    results["week6_acceptance"] = _build_valid_week6_acceptance()
+
+    passed, failures, criteria = evaluate_acceptance(results, require_week6=True)
+    assert passed is True, failures
+    assert len(failures) == 0
+    assert criteria["week6_user_journeys"] is True
+    assert criteria["week6_interruption_recovery"] is True
+
+
+def test_evaluate_acceptance_week6_fails_on_missing_keys(valid_browser_results):
+    """Verifies that missing any required journey or recovery fails the gate even if existing keys are True."""
+    results = copy.deepcopy(valid_browser_results)
+    w6 = _build_valid_week6_acceptance()
+
+    # Omit one journey
+    del w6["user_journeys"]["report_generation_and_download"]
+    results["week6_acceptance"] = w6
+
+    passed, failures, criteria = evaluate_acceptance(results, require_week6=True)
+    assert passed is False
+    assert criteria["week6_user_journeys"] is False
+    assert any("missing required user journeys" in f and "report_generation_and_download" in f for f in failures)
+
+    # Omit one recovery
+    w6 = _build_valid_week6_acceptance()
+    del w6["recoveries"]["backend_offline_reconnection"]
+    results["week6_acceptance"] = w6
+
+    passed, failures, criteria = evaluate_acceptance(results, require_week6=True)
+    assert passed is False
+    assert criteria["week6_interruption_recovery"] is False
+    assert any("missing required recoveries" in f and "backend_offline_reconnection" in f for f in failures)
+
+
+@pytest.mark.parametrize("bad_val", [False, "FAIL", "BLOCKED", "NOT_RUN", None])
+def test_evaluate_acceptance_week6_fails_on_non_true_values(valid_browser_results, bad_val):
+    """Verifies that False, FAIL, BLOCKED, or NOT_RUN fail the gate."""
+    results = copy.deepcopy(valid_browser_results)
+    w6 = _build_valid_week6_acceptance()
+    w6["user_journeys"]["selected_paper_retrieval"] = bad_val
+    results["week6_acceptance"] = w6
+
+    passed, failures, criteria = evaluate_acceptance(results, require_week6=True)
+    assert passed is False
+    assert criteria["week6_user_journeys"] is False
+    assert any("user journeys failed or incomplete" in f for f in failures)
+
+
+def test_evaluate_acceptance_week6_fails_on_partial_subset(valid_browser_results):
+    """A non-empty subset of True keys is strictly insufficient to pass the gate."""
+    results = copy.deepcopy(valid_browser_results)
+    results["week6_acceptance"] = {
+        "user_journeys": {
+            "workspace_creation_and_switching": True,
+            "upload_progress_to_ready": True,
+        },
+        "recoveries": {
+            "backend_offline_reconnection": True,
+        },
+    }
+
+    passed, failures, criteria = evaluate_acceptance(results, require_week6=True)
+    assert passed is False
+    assert criteria["week6_user_journeys"] is False
+    assert criteria["week6_interruption_recovery"] is False
+    assert any("missing required user journeys" in f for f in failures)
+    assert any("missing required recoveries" in f for f in failures)
+
+
+def test_evaluate_acceptance_week6_negative_controls(valid_browser_results):
+    """Negative controls demonstrating rejection of absent offline feedback, stale A state, duplicate state, and missing DOCX."""
+    base = copy.deepcopy(valid_browser_results)
+
+    # Negative control 1: absent offline feedback
+    res1 = copy.deepcopy(base)
+    w6_1 = _build_valid_week6_acceptance()
+    w6_1["recoveries"]["backend_offline_reconnection"] = False
+    res1["week6_acceptance"] = w6_1
+    p1, f1, c1 = evaluate_acceptance(res1, require_week6=True)
+    assert p1 is False
+    assert c1["week6_interruption_recovery"] is False
+    assert any("backend_offline_reconnection" in f for f in f1)
+
+    # Negative control 2: stale A content under B
+    res2 = copy.deepcopy(base)
+    w6_2 = _build_valid_week6_acceptance()
+    w6_2["recoveries"]["workspace_switch_during_delayed_request"] = False
+    res2["week6_acceptance"] = w6_2
+    p2, f2, c2 = evaluate_acceptance(res2, require_week6=True)
+    assert p2 is False
+    assert c2["week6_interruption_recovery"] is False
+    assert any("workspace_switch_during_delayed_request" in f for f in f2)
+
+    # Negative control 3: duplicate state on rapid submissions
+    res3 = copy.deepcopy(base)
+    w6_3 = _build_valid_week6_acceptance()
+    w6_3["recoveries"]["rapid_repeated_submissions"] = False
+    res3["week6_acceptance"] = w6_3
+    p3, f3, c3 = evaluate_acceptance(res3, require_week6=True)
+    assert p3 is False
+    assert c3["week6_interruption_recovery"] is False
+    assert any("rapid_repeated_submissions" in f for f in f3)
+
+    # Negative control 4: missing DOCX download
+    res4 = copy.deepcopy(base)
+    w6_4 = _build_valid_week6_acceptance()
+    w6_4["user_journeys"]["report_generation_and_download"] = False
+    res4["week6_acceptance"] = w6_4
+    p4, f4, c4 = evaluate_acceptance(res4, require_week6=True)
+    assert p4 is False
+    assert c4["week6_user_journeys"] is False
+    assert any("report_generation_and_download" in f for f in f4)
+
+
+class _MockSelectLocator:
+    def __init__(self, value: str):
+        self._value = value
+
+    def input_value(self) -> str:
+        return self._value
+
+    def text_content(self) -> str:
+        return self._value
+
+
+def test_check_workspace_delayed_retrieval_isolation_passes_clean_state():
+    """R2: check_workspace_delayed_retrieval_isolation passes when Workspace B state is clean and distinct."""
+    container = _MockDialogLocator(
+        {
+            "BERT: Pre-training of Deep Bidirectional Transformers": 1,
+            "Attention Is All You Need": 0,
+            "Vaswani": 0,
+        }
+    )
+    sel = _MockSelectLocator("ws-b-id-123")
+    btn = _MockButtonLocator(is_enabled=True, text="Retrieve Evidence")
+    alert = _MockDialogElement(0)
+
+    passed, checks = check_workspace_delayed_retrieval_isolation(
+        container=container,
+        expected_workspace_id="ws-b-id-123",
+        active_select=sel,
+        submit_btn=btn,
+        expected_passage_text="BERT",
+        prohibited_passage_text=["Attention Is All You Need", "Vaswani"],
+        error_alert_locator=alert,
+    )
+    assert passed is True
+    assert all(checks.values())
+
+
+def test_check_workspace_delayed_retrieval_isolation_fails_on_leaked_a_passages():
+    """R2 Negative Control: fails when Workspace A passages leak into Workspace B container."""
+    container = _MockDialogLocator(
+        {
+            "BERT: Pre-training of Deep Bidirectional Transformers": 1,
+            "Attention Is All You Need": 1,  # Leaked passage from Workspace A!
+            "Vaswani": 1,
+        }
+    )
+    sel = _MockSelectLocator("ws-b-id-123")
+    btn = _MockButtonLocator(is_enabled=True, text="Retrieve Evidence")
+    alert = _MockDialogElement(0)
+
+    passed, checks = check_workspace_delayed_retrieval_isolation(
+        container=container,
+        expected_workspace_id="ws-b-id-123",
+        active_select=sel,
+        submit_btn=btn,
+        expected_passage_text="BERT",
+        prohibited_passage_text=["Attention Is All You Need", "Vaswani"],
+        error_alert_locator=alert,
+    )
+    assert passed is False
+    assert checks["no_cross_workspace_passages"] is False
+
+
+def test_check_workspace_delayed_retrieval_isolation_fails_on_wrong_workspace_id():
+    """R2 Negative Control: fails when active workspace selector still points to Workspace A."""
+    container = _MockDialogLocator(
+        {
+            "BERT: Pre-training of Deep Bidirectional Transformers": 1,
+            "Attention Is All You Need": 0,
+        }
+    )
+    sel = _MockSelectLocator("ws-a-id-stale")  # Stale workspace!
+    btn = _MockButtonLocator(is_enabled=True, text="Retrieve Evidence")
+    alert = _MockDialogElement(0)
+
+    passed, checks = check_workspace_delayed_retrieval_isolation(
+        container=container,
+        expected_workspace_id="ws-b-id-123",
+        active_select=sel,
+        submit_btn=btn,
+        expected_passage_text="BERT",
+        prohibited_passage_text=["Attention Is All You Need"],
+        error_alert_locator=alert,
+    )
+    assert passed is False
+    assert checks["selected_workspace_matched"] is False
+
+
+def test_check_workspace_delayed_retrieval_isolation_fails_on_missing_b_passages():
+    """R2 Negative Control: fails when Workspace B expected passages failed to render."""
+    container = _MockDialogLocator(
+        {
+            "Some Other Paper Passage": 1,
+            "BERT": 0,
+            "Attention Is All You Need": 0,
+        }
+    )
+    sel = _MockSelectLocator("ws-b-id-123")
+    btn = _MockButtonLocator(is_enabled=True, text="Retrieve Evidence")
+    alert = _MockDialogElement(0)
+
+    passed, checks = check_workspace_delayed_retrieval_isolation(
+        container=container,
+        expected_workspace_id="ws-b-id-123",
+        active_select=sel,
+        submit_btn=btn,
+        expected_passage_text="BERT",
+        prohibited_passage_text=["Attention Is All You Need"],
+        error_alert_locator=alert,
+    )
+    assert passed is False
+    assert checks["expected_content_verified"] is False
+
+
+def test_check_workspace_delayed_retrieval_isolation_fails_on_error_alert():
+    """R2 Negative Control: fails when an unexpected error alert is rendered in the UI."""
+    container = _MockDialogLocator(
+        {
+            "BERT: Pre-training of Deep Bidirectional Transformers": 1,
+            "Attention Is All You Need": 0,
+        }
+    )
+    sel = _MockSelectLocator("ws-b-id-123")
+    btn = _MockButtonLocator(is_enabled=True, text="Retrieve Evidence")
+    alert = _MockDialogElement(1, ["An unexpected error occurred during retrieval."])
+
+    passed, checks = check_workspace_delayed_retrieval_isolation(
+        container=container,
+        expected_workspace_id="ws-b-id-123",
+        active_select=sel,
+        submit_btn=btn,
+        expected_passage_text="BERT",
+        prohibited_passage_text=["Attention Is All You Need"],
+        error_alert_locator=alert,
+    )
+    assert passed is False
+    assert checks["no_error_alert"] is False
+
+
+def test_rapid_submission_assertion_rejects_zero_and_duplicate_requests():
+    """R3 Negative Control: exercises production validate_single_dispatch for 0, 1, and 3 requests."""
+    from scripts.browser_acceptance_journeys import validate_single_dispatch
+
+    with pytest.raises(AssertionError, match="Expected exactly 1 request dispatched"):
+        validate_single_dispatch([])
+
+    with pytest.raises(AssertionError, match="Expected exactly 1 request dispatched"):
+        validate_single_dispatch(["req1", "req2", "req3"])
+
+    validate_single_dispatch(["req1"])
+
+
+def test_simulation_error_filter_enforces_specific_url_and_rejects_unrelated_errors():
+    """R1/R7 Negative Control: ensures runner's console error filter excludes only exact allowed URLs and rejects JS runtime errors."""
+    from scripts.run_browser_verification import is_expected_simulation_console_error
+
+    allowed_simulation_requests = {("GET", "/api/ready"), ("GET", "/api/config/public")}
+
+    def runner_console_accepts_as_expected(text: str, location_url: str | None = None) -> bool:
+        is_js_runtime_err = any(
+            e in text for e in ("TypeError", "ReferenceError", "SyntaxError", "Uncaught (in promise)")
+        )
+        return not is_js_runtime_err and is_expected_simulation_console_error(
+            text,
+            allowed_simulation_requests,
+            location_url=location_url,
+        )
+
+    # 1. Exact allowed simulated offline message on allowed URL -> ignored
+    assert runner_console_accepts_as_expected("net::ERR_CONNECTION_REFUSED at http://localhost:8000/api/ready") is True
+
+    # 2. Near-match URL (/api/ready-extra) -> MUST be reported as unexpected!
+    assert (
+        runner_console_accepts_as_expected("net::ERR_CONNECTION_REFUSED at http://localhost:8000/api/ready-extra")
+        is False
+    )
+
+    # 3. JavaScript TypeError containing allowed URL -> MUST be recorded as unexpected!
+    assert (
+        runner_console_accepts_as_expected("TypeError: Cannot read properties at http://localhost:8000/api/ready")
+        is False
+    )
