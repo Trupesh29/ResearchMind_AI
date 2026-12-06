@@ -1,0 +1,234 @@
+{
+  "report_type": "API_and_Pipeline_Integration_Verification",
+  "timestamp": "2026-11-26T12:32:33.027473+00:00",
+  "code_baseline": {
+    "head_sha": "a2f4517c5c73799af2d409f3c5b2da0354b59ca8",
+    "branch": "manav"
+  },
+  "model_and_index": {
+    "model_name": "sentence-transformers/all-MiniLM-L6-v2",
+    "model_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+    "index_generation": "v1",
+    "dimension": 384,
+    "normalization": "l2"
+  },
+  "corpus_manifest": {
+    "paper_a": {
+      "filename": "c05115be-9c82-49b0-bdc7-525e7357e0f9.pdf",
+      "sha256": "a29a32a9a930b52037516bd4b5708a569b0e206c72bbb7973b0f79ace7e21b91",
+      "size_bytes": 153052,
+      "title": "The current state of open access",
+      "author": "Shigeki SUGITA (Kyoto University Library)",
+      "source": "arXiv:2511.13754v1",
+      "declared_document_type": "real_research_paper",
+      "review_status": "reviewed",
+      "review_hash": "a29a32a9a930b52037516bd4b5708a569b0e206c72bbb7973b0f79ace7e21b91",
+      "extraction_suitability": "suitable",
+      "is_generated_fixture": false,
+      "page_count": 4,
+      "extraction_diagnostic_word_count": 1508,
+      "qualifies_as_real_paper": true,
+      "qualification_reason": "Document meets explicit provenance and review requirements",
+      "review_evidence": {
+        "content_hash_matches_review": true,
+        "has_declared_source": true,
+        "is_reviewed_real_paper": true
+      }
+    },
+    "paper_b": {
+      "filename": "cohan_2019_structural_scaffolds.pdf",
+      "sha256": "01a4727c45f7418c0135124f4ebe61dc13e4bfebba616cef1a43cde1cf56c32f",
+      "size_bytes": 504362,
+      "title": "Structural Scaffolds for Citation Intent Classification in Scientific Publications",
+      "author": "Arman Cohan, Waleed Ammar, Madeleine van Zuylen, Field Cady",
+      "source": "ACL Anthology N19-1361",
+      "declared_document_type": "real_research_paper",
+      "review_status": "reviewed",
+      "review_hash": "01a4727c45f7418c0135124f4ebe61dc13e4bfebba616cef1a43cde1cf56c32f",
+      "extraction_suitability": "suitable",
+      "is_generated_fixture": false,
+      "page_count": 11,
+      "extraction_diagnostic_word_count": 7196,
+      "qualifies_as_real_paper": true,
+      "qualification_reason": "Document meets explicit provenance and review requirements",
+      "review_evidence": {
+        "content_hash_matches_review": true,
+        "has_declared_source": true,
+        "is_reviewed_real_paper": true
+      }
+    }
+  },
+  "tiers": {
+    "tier_1_single_real_paper_integration_pilot": {
+      "status": "PASS",
+      "reason": "Verified full ingestion pipeline, embeddings, paired indexes, retrieval, and citations on real research paper 'c05115be-9c82-49b0-bdc7-525e7357e0f9.pdf' (arXiv:2511.13754v1).",
+      "required_assertion_count": 23,
+      "paper": {
+        "filename": "c05115be-9c82-49b0-bdc7-525e7357e0f9.pdf",
+        "sha256": "a29a32a9a930b52037516bd4b5708a569b0e206c72bbb7973b0f79ace7e21b91",
+        "size_bytes": 153052,
+        "title": "The current state of open access",
+        "author": "Shigeki SUGITA (Kyoto University Library)",
+        "source": "arXiv:2511.13754v1",
+        "declared_document_type": "real_research_paper",
+        "review_status": "reviewed",
+        "review_hash": "a29a32a9a930b52037516bd4b5708a569b0e206c72bbb7973b0f79ace7e21b91",
+        "extraction_suitability": "suitable",
+        "is_generated_fixture": false,
+        "page_count": 4,
+        "extraction_diagnostic_word_count": 1508,
+        "qualifies_as_real_paper": true,
+        "qualification_reason": "Document meets explicit provenance and review requirements",
+        "review_evidence": {
+          "content_hash_matches_review": true,
+          "has_declared_source": true,
+          "is_reviewed_real_paper": true
+        }
+      }
+    },
+    "tier_2_two_real_paper_operational_pilot": {
+      "status": "PASS",
+      "reason": "Verified operational pilot on 2 distinct reviewed real papers: Paper A (arXiv:2511.13754v1) and Paper B (ACL Anthology N19-1361).",
+      "distinct_sha256": true,
+      "required_assertion_count": 27,
+      "paper_b": {
+        "filename": "cohan_2019_structural_scaffolds.pdf",
+        "sha256": "01a4727c45f7418c0135124f4ebe61dc13e4bfebba616cef1a43cde1cf56c32f",
+        "size_bytes": 504362,
+        "title": "Structural Scaffolds for Citation Intent Classification in Scientific Publications",
+        "author": "Arman Cohan, Waleed Ammar, Madeleine van Zuylen, Field Cady",
+        "source": "ACL Anthology N19-1361",
+        "declared_document_type": "real_research_paper",
+        "review_status": "reviewed",
+        "review_hash": "01a4727c45f7418c0135124f4ebe61dc13e4bfebba616cef1a43cde1cf56c32f",
+        "extraction_suitability": "suitable",
+        "is_generated_fixture": false,
+        "page_count": 11,
+        "extraction_diagnostic_word_count": 7196,
+        "qualifies_as_real_paper": true,
+        "qualification_reason": "Document meets explicit provenance and review requirements",
+        "review_evidence": {
+          "content_hash_matches_review": true,
+          "has_declared_source": true,
+          "is_reviewed_real_paper": true
+        }
+      }
+    },
+    "tier_3_full_phase_6_evaluation": {
+      "status": "PASS",
+      "reason": "Verified Phase 6 full evaluation on 5 reviewed real papers with 34 labeled queries across calibration and held-out splits. All baselines, controls, and metric targets met.",
+      "documents_count": 5,
+      "total_queries": 34,
+      "controls_verified": {
+        "reference_exclusion": {
+          "passed": true,
+          "reference_chunks_count": 129,
+          "query": "Purpose and polarity of citation: Towards nlp-based bibliometrics",
+          "returned_by_mode": {
+            "sparse": 0,
+            "dense": 0,
+            "hybrid": 0
+          },
+          "returned_reference_chunks": 0
+        },
+        "selection_starvation": {
+          "passed": true,
+          "unscoped_competing_chunks_in_top20": 20,
+          "modes_tested": [
+            "sparse",
+            "dense",
+            "hybrid"
+          ],
+          "mode_results": {
+            "sparse": {
+              "returned_count": 10,
+              "only_selected_paper": true,
+              "gold_returned": true
+            },
+            "dense": {
+              "returned_count": 10,
+              "only_selected_paper": true,
+              "gold_returned": true
+            },
+            "hybrid": {
+              "returned_count": 10,
+              "only_selected_paper": true,
+              "gold_returned": true
+            }
+          },
+          "all_returned_gold": true
+        },
+        "stale_generation_isolation": {
+          "passed": true,
+          "disposable_paper_id": "7e170a57-cfa4-4ca4-9fbf-eb701cfc51a4",
+          "old_run_id": "ca390f15-6aec-447d-bd87-8f584793b633",
+          "new_run_id": "ff45eafb-eddb-4be3-97d1-ea1395a932b7",
+          "old_index_version": 8,
+          "new_index_version": 10,
+          "reprocessed_stale_returned": 0,
+          "deleted_returned": 0
+        }
+      },
+      "targets_met": {
+        "recall_at_5_met": true,
+        "mrr_at_10_met": true,
+        "ndcg_at_10_met": true,
+        "governed_warm_latency_met": true,
+        "held_out_hybrid_mean_ms": 83.73,
+        "warm_query_mean_ms": 87.25,
+        "all_targets_met": true
+      }
+    }
+  },
+  "unresolved_gates": {},
+  "summary": {
+    "total_assertions": 33,
+    "pass": 33,
+    "fail": 0,
+    "blocked": 0,
+    "not_run": 0,
+    "runner_scope_verdict": "PASS",
+    "overall_release_acceptance": "ACCEPTED",
+    "verdict": "ACCEPTED"
+  },
+  "assertions": {
+    "disposable_env_setup": "PASS",
+    "real_pdf_discovery_and_hashing": "PASS",
+    "workspace_creation_and_management": "PASS",
+    "real_paper_upload": "PASS",
+    "real_worker_pipeline_execution": "PASS",
+    "real_embeddings_contract_verification": "PASS",
+    "real_index_faiss_bm25_contract_verification": "PASS",
+    "provenance_pdf_text_verification": "PASS",
+    "multi_paper_setup": "PASS",
+    "pdf_streaming_and_range_requests": "PASS",
+    "quality_center_pages_and_chunks": "PASS",
+    "hybrid_retrieval_and_paper_isolation": "PASS",
+    "assistant_grounded_answer_and_citations": "PASS",
+    "assistant_calibrated_honest_abstention": "PASS",
+    "explorer_summary_verification": "PASS",
+    "explorer_comparison_matrix_verification": "PASS",
+    "explorer_experiment_extraction_verification": "PASS",
+    "model_lab_reports_verification": "PASS",
+    "docx_report_generation_and_inspection": "PASS",
+    "path_traversal_route_guard": "PASS",
+    "path_traversal_stored_path_guard": "PASS",
+    "fail_empty_workspace_name": "PASS",
+    "fail_duplicate_workspace_name": "PASS",
+    "fail_corrupt_pdf_rejected": "PASS",
+    "fail_zero_byte_pdf_rejected": "PASS",
+    "fail_duplicate_paper_rejected": "PASS",
+    "fail_404_error_envelope": "PASS",
+    "security_sanitizer_path_guard": "PASS",
+    "deletion_cleanup": "PASS",
+    "tier_1_single_paper_pilot": "PASS",
+    "tier_2_two_paper_pilot": "PASS",
+    "tier_3_full_phase_6_evaluation": "PASS",
+    "real_multi_paper_pdf_gate": "PASS"
+  },
+  "failure_details": {},
+  "artifact_paths": [
+    "docs/user_acceptance_report.json",
+    "artifacts/acceptance_report.json"
+  ]
+}
