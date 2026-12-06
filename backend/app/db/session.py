@@ -11,6 +11,7 @@ from backend.app.core.config import settings
 connect_args = {}
 if settings.DATABASE_URL.startswith("sqlite"):
     connect_args["check_same_thread"] = False
+    connect_args["timeout"] = 30
 
 engine = create_engine(
     settings.DATABASE_URL,
@@ -30,7 +31,7 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
         try:
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.execute("PRAGMA journal_mode=WAL")
-            cursor.execute("PRAGMA busy_timeout=5000")
+            cursor.execute("PRAGMA busy_timeout=30000")
         except Exception:
             pass
         finally:
