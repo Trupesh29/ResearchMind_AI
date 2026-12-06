@@ -1,12 +1,21 @@
 {
   "meta": {
     "chrome_path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "base_url": "http://127.0.0.1:15173",
+    "base_url": "http://127.0.0.1:51436",
     "output_dir": "F:\\Projects\\ResearchMind AI\\artifacts\\browser_verification",
     "summary_path": "F:\\Projects\\ResearchMind AI\\docs\\browser_verification_summary.json",
-    "timestamp": "2026-11-21T13:09:37Z",
+    "timestamp": "2026-12-06T18:48:34Z",
     "headless": true,
-    "search_delay_ms": 0
+    "search_delay_ms": 0,
+    "runtime_profile": {
+      "OPENBLAS_NUM_THREADS": "1",
+      "OMP_NUM_THREADS": "1",
+      "MODEL_ASSET_MODE": "offline",
+      "HF_HUB_OFFLINE": "1",
+      "TRANSFORMERS_OFFLINE": "1",
+      "EMBEDDING_MODEL_NAME": "sentence-transformers/all-MiniLM-L6-v2",
+      "EMBEDDING_MODEL_REVISION": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+    }
   },
   "viewports": {
     "desktop_1440": {
@@ -153,21 +162,36 @@
     "recovered_successfully": true
   },
   "unexpected_console_errors": [],
+  "unexpected_page_errors": [],
   "unexpected_failed_requests": [],
   "simulated_offline_requests": [
     {
-      "url": "http://127.0.0.1:15173/api/ready",
+      "method": "GET",
+      "url": "http://127.0.0.1:51436/api/ready",
       "failure": "net::ERR_FAILED"
     },
     {
-      "url": "http://127.0.0.1:15173/api/config/public",
+      "method": "GET",
+      "url": "http://127.0.0.1:51436/api/config/public",
       "failure": "net::ERR_FAILED"
     },
     {
-      "url": "http://127.0.0.1:15173/api/papers/97fd2a87-9f07-4490-8c77-9caf999e66a7/chunks?section=abstract&limit=100",
+      "method": "GET",
+      "url": "http://127.0.0.1:51436/api/papers/93010cb8-41e6-4a95-99de-c7f26cb19bea/chunks?section=abstract&limit=100",
+      "failure": "net::ERR_FAILED"
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:51436/api/ready",
+      "failure": "net::ERR_FAILED"
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:51436/api/config/public",
       "failure": "net::ERR_FAILED"
     }
   ],
+  "cleanup_errors": [],
   "phase4_quality_center": {
     "planned_routes_available": true,
     "quality_route_guidance": true,
@@ -206,7 +230,7 @@
       "version": 2,
       "model_name": "sentence-transformers/all-MiniLM-L6-v2",
       "dimension": 384,
-      "chunk_count": 8,
+      "chunk_count": 6,
       "ui_model_verified": true,
       "ui_dim_verified": true,
       "ui_norm_verified": true,
@@ -216,11 +240,35 @@
     },
     "transient_failure_recovery": true,
     "observed_indexing_recovery": {
-      "paper_id": "0bc125b9-54ea-4ccc-a8d2-00a93cd1f1c7",
+      "paper_id": "b67d7f14-f988-47f7-8b5d-5cc5c6c91d9b",
       "initial_failure_observed": true,
       "reprocess_triggered": true,
       "final_status": "ready",
       "recovered_to_ready": true
+    }
+  },
+  "week6_acceptance": {
+    "user_journeys": {
+      "workspace_creation_and_switching": true,
+      "upload_progress_to_ready": true,
+      "pdf_source_navigation": true,
+      "selected_paper_retrieval": true,
+      "assistant_answer_citations_abstention": true,
+      "explorer_summary_and_comparison": true,
+      "report_generation_and_download": true,
+      "model_lab_evaluations": true,
+      "refresh_and_history_persistence": true
+    },
+    "recoveries": {
+      "backend_offline_reconnection": true,
+      "workspace_switch_during_delayed_request": true,
+      "rapid_repeated_submissions": true,
+      "stale_view_recovery": true,
+      "between_stage_continuation": true,
+      "worker_interruption_restart": true,
+      "refresh_during_processing": true,
+      "corrupt_index_ui_error_and_retry": true,
+      "corrupt_missing_index_recovery": true
     }
   },
   "acceptance_evaluation": {
@@ -236,7 +284,9 @@
       "clean_operation": true,
       "phase2_library_lifecycle": true,
       "phase4_quality_center": true,
-      "phase5_index_lifecycle": true
+      "phase5_index_lifecycle": true,
+      "week6_user_journeys": true,
+      "week6_interruption_recovery": true
     }
   }
 }
