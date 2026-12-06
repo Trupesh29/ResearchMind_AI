@@ -42,7 +42,7 @@ from backend.app.db.models import Page, Paper, ProcessingJob, User, Workspace, u
 from backend.app.db.session import set_session_factory
 from backend.app.main import app
 from backend.app.services import extraction_service, processing_service
-from worker.engine import WorkerEngine, WorkerFencingViolation
+from worker.engine import WorkerEngine, WorkerFencingViolation, sanitize_error_message
 
 
 @pytest.fixture
@@ -1242,6 +1242,86 @@ def test_r4_public_error_sanitization_no_paths_exposed(p3_env: dict):
         assert "F:" not in st_e
         assert "/" not in st_e
         assert "\\" not in st_e
+
+
+def test_security_sanitizer_requirements_ml_no_path_or_secret_leak(p3_env: dict):
+    """Verify sanitize_error_message and /api/papers/{id}/status do not leak internal paths or secrets
+
+    when an error mentions requirements-ml.txt or missing ML dependencies.
+    """
+    # 1. Direct function reproduction: raw leak containing paths and tokens must not be returned
+    leak_input = RuntimeError("requirements-ml.txt failed at F:/private/papers/x.pdf token=secret-bearer-999")
+    sanitized = sanitize_error_message(leak_input)
+    assert "F:" not in sanitized
+    assert "private" not in sanitized
+    assert "secret-bearer-999" not in sanitized
+    assert "token=" not in sanitized
+    assert "x.pdf" not in sanitized
+
+    # Unrelated error that mentions requirements-ml.txt falls back to safe generic processing error
+    assert sanitize_error_message(leak_input) == "An error occurred during document processing."
+    assert (
+        sanitize_error_message("Corrupt syntax in requirements-ml.txt at F:/keys/token.txt")
+        == "An error occurred during document processing."
+    )
+
+    # Genuine missing ML dependencies return fixed, safe actionable guidance across case variations
+    expected_ml_msg = (
+        "Missing required machine learning dependencies. Install with: uv pip install -r backend/requirements-ml.txt"
+    )
+    assert (
+        sanitize_error_message(
+            "transformers is required for tokenizer operations. Install with: uv pip install -r backend/requirements-ml.txt"
+        )
+        == expected_ml_msg
+    )
+    assert sanitize_error_message("REQUIREMENTS-ML.TXT is required for embedding generation.") == expected_ml_msg
+    assert (
+        sanitize_error_message(
+            "Sentence-transformers is required. Install with: uv pip install -r Backend/Requirements-ML.txt"
+        )
+        == expected_ml_msg
+    )
+
+    # 2. Status API regression: stored job error must not leak through status endpoint
+    paper_id = str(uuid.uuid4())
+    paper = Paper(
+        id=paper_id,
+        workspace_id=p3_env["workspace_id"],
+        original_filename="secret_ml_leak.pdf",
+        storage_path="secret_ml_leak.pdf",
+        sha256="d" * 64,
+        size_bytes=400,
+        status="failed",
+    )
+    with p3_env["factory"]() as s:
+        s.add(paper)
+        job = ProcessingJob(
+            paper_id=paper_id,
+            stage="chunking",
+            status="failed",
+            claim_token="tok-leak-1",
+            worker_id="w-leak",
+            error_message="requirements-ml.txt failed at F:/private/papers/x.pdf token=secret-bearer-999",
+            created_at=utcnow_iso(),
+        )
+        s.add(job)
+        s.commit()
+
+    client = p3_env["client"]
+    res = client.get(f"/api/papers/{paper_id}/status")
+    assert res.status_code == 200
+    data = res.json()
+    assert "private" not in (data["error"] or "")
+    assert "secret-bearer-999" not in (data["error"] or "")
+    assert "F:" not in (data["error"] or "")
+    assert "x.pdf" not in (data["error"] or "")
+    for st in data.get("stages", []):
+        st_err = st.get("error") or ""
+        assert "private" not in st_err
+        assert "secret-bearer-999" not in st_err
+        assert "F:" not in st_err
+        assert "x.pdf" not in st_err
 
 
 def test_r5_rotated_and_cropped_geometry_consistency(p3_env: dict):
