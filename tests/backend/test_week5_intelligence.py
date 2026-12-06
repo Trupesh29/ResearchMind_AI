@@ -9,7 +9,6 @@ Tests for Week 5 Research Intelligence:
 """
 
 import uuid
-from pathlib import Path
 
 import pytest
 from docx import Document
@@ -17,7 +16,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.app.db.models import Chunk, Paper, PaperSummary, Report, Section, User, Workspace
+from backend.app.db.models import Section, User, Workspace
 from tests.backend.test_phase6_retrieval import _create_ready_paper_with_chunks
 
 
@@ -130,9 +129,7 @@ def test_workspace_fixture(db_session: Session):
     return ws, paper_a, paper_b
 
 
-def test_paper_sections_extraction_and_coordinates(
-    client: TestClient, db_session: Session, test_workspace_fixture
-):
+def test_paper_sections_extraction_and_coordinates(client: TestClient, db_session: Session, test_workspace_fixture):
     ws, paper_a, _ = test_workspace_fixture
 
     resp = client.get(f"/api/explorer/papers/{paper_a.id}/sections")
@@ -153,9 +150,7 @@ def test_paper_sections_extraction_and_coordinates(
     assert len(sec0["preview_text"]) > 0
 
 
-def test_multi_style_summaries_and_caching(
-    client: TestClient, db_session: Session, test_workspace_fixture
-):
+def test_multi_style_summaries_and_caching(client: TestClient, db_session: Session, test_workspace_fixture):
     ws, paper_a, _ = test_workspace_fixture
 
     # Test all 4 styles
@@ -192,9 +187,7 @@ def test_multi_style_summaries_and_caching(
     assert repeat_resp.json()["cached"] is True
 
 
-def test_two_paper_comparison_matrix(
-    client: TestClient, db_session: Session, test_workspace_fixture
-):
+def test_two_paper_comparison_matrix(client: TestClient, db_session: Session, test_workspace_fixture):
     ws, paper_a, paper_b = test_workspace_fixture
 
     resp = client.post(
@@ -229,9 +222,7 @@ def test_two_paper_comparison_matrix(
         assert len(d["synthesis_notes"]) > 10
 
 
-def test_experiment_intelligence_extraction(
-    client: TestClient, db_session: Session, test_workspace_fixture
-):
+def test_experiment_intelligence_extraction(client: TestClient, db_session: Session, test_workspace_fixture):
     ws, paper_a, _ = test_workspace_fixture
 
     resp = client.post(
@@ -248,10 +239,105 @@ def test_experiment_intelligence_extraction(
     exp = data["experiments"][0]
     assert len(exp["task"]) > 0
     assert len(exp["method"]) > 0
-    assert "Hardware" in exp["conditions"]
+    assert "Learning Rate" in exp["conditions"]
+    assert exp["conditions"]["Learning Rate"] == "0.0001"
     assert len(exp["metrics"]) >= 1
     assert exp["provenance"] is not None
     assert exp["provenance"]["paper_id"] == paper_a.id
+
+
+def test_theoretical_paper_no_experiments_detected(client: TestClient, db_session: Session, test_workspace_fixture):
+    """Verify papers without quantitative empirical metrics return no_experiments_detected."""
+    ws, _, _ = test_workspace_fixture
+
+    # Create a theoretical mathematics paper without quantitative metrics
+    theory_paper, _ = _create_ready_paper_with_chunks(
+        db=db_session,
+        workspace=ws,
+        title="Foundations of Higher Category Theory",
+        chunks_data=[
+            {
+                "page": 1,
+                "section": "abstract",
+                "text": "We formulate an axiomatic framework for infinity-categories with stable functorial properties.",
+            },
+            {
+                "page": 4,
+                "section": "methodology",
+                "text": "Let C be a simplicial set equipped with marked edges satisfying inner horn extension conditions.",
+            },
+            {
+                "page": 10,
+                "section": "discussion",
+                "text": "These lemmas prove that monoidal fibrations preserve cartesian equivalence under pullbacks.",
+            },
+        ],
+    )
+    theory_paper.status = "ready"
+    theory_paper.published_run_id = theory_paper.current_run_id
+    db_session.commit()
+
+    resp = client.post(
+        "/api/experiments/extract",
+        json={"paper_id": theory_paper.id},
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["status"] == "no_experiments_detected"
+    assert data["experiments"] == []
+
+
+def test_summary_cache_invalidated_on_new_run(client: TestClient, db_session: Session, test_workspace_fixture):
+    """Verify that multi-style summary cache invalidates when a paper is reprocessed with a new run_id."""
+    ws, paper_a, _ = test_workspace_fixture
+
+    # 1. First summary request: generates and caches (cached=False)
+    resp1 = client.post(
+        "/api/explorer/summaries",
+        json={"paper_id": paper_a.id, "style": "technical"},
+    )
+    assert resp1.status_code == 200
+    assert resp1.json()["cached"] is False
+
+    # 2. Immediate second request: hits cache (cached=True)
+    resp2 = client.post(
+        "/api/explorer/summaries",
+        json={"paper_id": paper_a.id, "style": "technical"},
+    )
+    assert resp2.status_code == 200
+    assert resp2.json()["cached"] is True
+
+    # 3. Simulate re-indexing paper with new run_id
+    new_run_id = str(uuid.uuid4())
+    paper_a.published_run_id = new_run_id
+    paper_a.current_run_id = new_run_id
+
+    # Add chunk under the new run
+    from backend.app.db.models import Chunk
+
+    new_chunk = Chunk(
+        id=str(uuid.uuid4()),
+        paper_id=paper_a.id,
+        run_id=new_run_id,
+        chunk_index=0,
+        page_start=1,
+        page_end=1,
+        section="methodology",
+        text="Updated technical specification in new published indexing run.",
+        token_count=10,
+        is_deleted=0,
+        is_excluded=0,
+    )
+    db_session.add(new_chunk)
+    db_session.commit()
+
+    # 4. Third request: cache is invalidated because run_id changed (cached=False)
+    resp3 = client.post(
+        "/api/explorer/summaries",
+        json={"paper_id": paper_a.id, "style": "technical"},
+    )
+    assert resp3.status_code == 200
+    assert resp3.json()["cached"] is False
 
 
 def test_server_side_docx_generation_and_traversal_guard(
@@ -288,8 +374,7 @@ def test_server_side_docx_generation_and_traversal_guard(
     down_resp = client.get(f"/api/reports/{report_id}/download")
     assert down_resp.status_code == 200
     assert (
-        down_resp.headers["content-type"]
-        == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        down_resp.headers["content-type"] == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     )
 
     doc_file = tmp_path / "downloaded_test.docx"
@@ -324,3 +409,396 @@ def test_model_lab_reports_endpoint(client: TestClient):
     assert data["test_evaluation"] is not None
     assert data["test_evaluation"]["accuracy"] == 0.8162
     assert data["test_evaluation"]["macro_f1"] == 0.7977
+
+
+def test_comparison_matrix_non_comparable_papers(client: TestClient, db_session: Session, test_workspace_fixture):
+    """Verify that comparing papers with zero topical overlap yields non_comparable status."""
+    ws, paper_a, _ = test_workspace_fixture
+
+    # Paper C: Renaissance Art History (completely disjoint from Transformers)
+    paper_c, _ = _create_ready_paper_with_chunks(
+        db=db_session,
+        workspace=ws,
+        title="Fresco Painting in Quattrocento Florence",
+        chunks_data=[
+            {
+                "page": 1,
+                "section": "introduction",
+                "text": "Pigment analyses of Florentine plaster panels reveal egg tempera binders and lapis lazuli glazes.",
+            },
+            {
+                "page": 3,
+                "section": "methodology",
+                "text": "Spectroscopic reflectance measures iron oxide concentrations across Giotto workshop fragments.",
+            },
+            {
+                "page": 7,
+                "section": "findings",
+                "text": "Lapis ultramarine was reserved exclusively for liturgical vestments due to imported Afghan lapis costs.",
+            },
+            {
+                "page": 11,
+                "section": "limitations",
+                "text": "Micro-sampling is restricted by cathedral conservation ethics guidelines.",
+            },
+        ],
+    )
+    paper_c.status = "ready"
+    paper_c.published_run_id = paper_c.current_run_id
+    db_session.commit()
+
+    resp = client.post(
+        "/api/comparison/matrix",
+        json={
+            "workspace_id": ws.id,
+            "paper_a_id": paper_a.id,
+            "paper_b_id": paper_c.id,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+
+    assert "Non-comparable" in data["comparability_summary"]
+    # All dimensions should have non_comparable status
+    for d in data["dimensions"]:
+        assert d["comparable_status"] == "non_comparable"
+        assert "No meaningful topical or methodological overlap" in d["synthesis_notes"]
+
+
+def test_summary_cache_invalidated_on_config_version_change(
+    client: TestClient, db_session: Session, test_workspace_fixture, monkeypatch
+):
+    """Verify that changing SUMMARY_CONFIG_VERSION invalidates cached summaries."""
+    ws, paper_a, _ = test_workspace_fixture
+
+    resp1 = client.post(
+        "/api/explorer/summaries",
+        json={"paper_id": paper_a.id, "style": "simple"},
+    )
+    assert resp1.status_code == 200
+    assert resp1.json()["cached"] is False
+
+    # Second hit is cached
+    resp2 = client.post(
+        "/api/explorer/summaries",
+        json={"paper_id": paper_a.id, "style": "simple"},
+    )
+    assert resp2.status_code == 200
+    assert resp2.json()["cached"] is True
+
+    # Monkeypatch CONFIG_VERSION to simulate algorithm/prompt evolution
+    import backend.app.services.intelligence_service as intel_srv
+
+    monkeypatch.setattr(intel_srv, "SUMMARY_CONFIG_VERSION", "3.0")
+
+    resp3 = client.post(
+        "/api/explorer/summaries",
+        json={"paper_id": paper_a.id, "style": "simple"},
+    )
+    assert resp3.status_code == 200
+    assert resp3.json()["cached"] is False
+
+
+def test_report_generation_none_title_fallback(
+    client: TestClient, db_session: Session, test_workspace_fixture, tmp_path
+):
+    """Verify that title=None gracefully falls back to default title without error."""
+    ws, paper_a, _ = test_workspace_fixture
+
+    resp = client.post(
+        "/api/reports/generate",
+        json={
+            "workspace_id": ws.id,
+            "title": None,
+            "paper_ids": [paper_a.id],
+            "include_comparison": False,
+            "include_experiments": False,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    rep_data = resp.json()
+    assert rep_data["title"] == "Research Intelligence Synthesis Report"
+
+    down_resp = client.get(f"/api/reports/{rep_data['report_id']}/download")
+    assert down_resp.status_code == 200
+    doc_path = tmp_path / "none_title_test.docx"
+    doc_path.write_bytes(down_resp.content)
+    doc = Document(str(doc_path))
+    assert doc.paragraphs[0].text == "Research Intelligence Synthesis Report"
+
+
+def test_report_generation_sanitizes_comparison_error_and_preserves_partial_output(
+    client: TestClient, db_session: Session, test_workspace_fixture, monkeypatch, tmp_path
+):
+    """Verify that exceptions during comparison matrix generation do not leak tokens/paths and sections remain available."""
+    ws, paper_a, paper_b = test_workspace_fixture
+
+    secret_leak = "F:/private/keys/token=super-secret-pass-999 while reading internal state"
+
+    def _failing_compare(*args, **kwargs):
+        raise RuntimeError(secret_leak)
+
+    monkeypatch.setattr("backend.app.services.intelligence_service.compare_papers", _failing_compare)
+
+    resp = client.post(
+        "/api/reports/generate",
+        json={
+            "workspace_id": ws.id,
+            "title": "Secure Redaction Test Report",
+            "paper_ids": [paper_a.id, paper_b.id],
+            "include_comparison": True,
+            "include_experiments": True,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    rep_data = resp.json()
+    assert rep_data["status"] == "completed"
+
+    down_resp = client.get(f"/api/reports/{rep_data['report_id']}/download")
+    assert down_resp.status_code == 200
+    doc_path = tmp_path / "sanitized_report.docx"
+    doc_path.write_bytes(down_resp.content)
+
+    doc = Document(str(doc_path))
+    full_text_parts = [p.text for p in doc.paragraphs]
+
+    def append_table_text(table) -> None:
+        for row in table.rows:
+            for cell in row.cells:
+                full_text_parts.extend(p.text for p in cell.paragraphs)
+                for nested_table in cell.tables:
+                    append_table_text(nested_table)
+
+    for table in doc.tables:
+        append_table_text(table)
+    full_text = "\n".join(full_text_parts)
+
+    # 1. Secret and path are completely withheld
+    assert "F:/private" not in full_text
+    assert "super-secret-pass-999" not in full_text
+    assert "token=" not in full_text
+    assert "Critical failure" not in full_text
+
+    # 2. Honest safe partial disclosure is visible
+    assert "Comparison matrix is unavailable for the selected documents." in full_text
+    assert "1. Executive Summary" in full_text
+    assert "2. Cross-Paper Comparison Matrix" in full_text
+    assert "3. Verified Experimental Intelligence" in full_text
+
+
+def test_intelligence_review_fixes_regression(
+    client: TestClient, db_session: Session, test_workspace_fixture
+):
+    """Covers optimizer verb, scientific notation, title fallback, cache invalidation, and comparison overlap."""
+    from backend.app.db.models import Chunk, Paper
+    from backend.app.services.intelligence_service import (
+        compare_papers,
+        extract_experiments,
+        generate_paper_summary,
+    )
+
+    ws, paper_a, paper_b = test_workspace_fixture
+    user_id = ws.user_id
+
+    # 1. Empty title resolves to original_filename for both fresh and cached summaries,
+    #    and excluding a chunk invalidates the summary cache.
+    no_title = Paper(
+        id="paper-notitle",
+        workspace_id=ws.id,
+        title="",
+        original_filename="fallback_paper.pdf",
+        storage_path="fallback.pdf",
+        sha256="sha-notitle",
+        size_bytes=1024,
+        page_count=1,
+        status="ready",
+        current_run_id="run-nt",
+        published_run_id="run-nt",
+    )
+    db_session.add(no_title)
+    c_nt = Chunk(
+        id="ch-nt-1",
+        paper_id=no_title.id,
+        run_id="run-nt",
+        chunk_index=0,
+        text="Optimizer was Adam and loss was 1.5e-4 on the validation benchmark.",
+        token_count=12,
+        page_start=1,
+        page_end=1,
+        section="results",
+        is_deleted=0,
+        is_excluded=0,
+    )
+    db_session.add(c_nt)
+    db_session.commit()
+
+    s1 = generate_paper_summary(db_session, no_title.id, "simple", user_id)
+    assert s1.paper_title == "fallback_paper.pdf"
+    s2 = generate_paper_summary(db_session, no_title.id, "simple", user_id)
+    assert s2.cached is True
+    assert s2.paper_title == "fallback_paper.pdf"
+
+    # Exclude the chunk -> cache must regenerate rather than returning excluded quote
+    c_nt.is_excluded = 1
+    db_session.commit()
+    s3 = generate_paper_summary(db_session, no_title.id, "simple", user_id)
+    assert s3.cached is False
+    assert s3.points == []
+
+    # Re-enable chunk and check optimizer + scientific notation extraction
+    c_nt.is_excluded = 0
+    db_session.commit()
+    exp = extract_experiments(db_session, no_title.id, user_id)
+    assert len(exp.experiments) == 1
+    assert exp.experiments[0].conditions.get("Optimizer") == "Adam"
+    loss_metrics = [m for m in exp.experiments[0].metrics if m.metric_name.lower() == "loss"]
+    assert loss_metrics and loss_metrics[0].value == "1.5e-4"
+
+    # 2. Generic results language cannot satisfy comparable; multi-chunk methods pairs are checked;
+    #    both-missing objective summary names both Paper A and Paper B.
+    p1 = Paper(
+        id="paper-cmp-1",
+        workspace_id=ws.id,
+        title="Biology Study",
+        original_filename="bio.pdf",
+        storage_path="bio.pdf",
+        sha256="sha-cmp-1",
+        size_bytes=1024,
+        page_count=3,
+        status="ready",
+        current_run_id="run-c1",
+        published_run_id="run-c1",
+    )
+    p2 = Paper(
+        id="paper-cmp-2",
+        workspace_id=ws.id,
+        title="Astronomy Study",
+        original_filename="astro.pdf",
+        storage_path="astro.pdf",
+        sha256="sha-cmp-2",
+        size_bytes=1024,
+        page_count=3,
+        status="ready",
+        current_run_id="run-c2",
+        published_run_id="run-c2",
+    )
+    db_session.add_all([p1, p2])
+    db_session.add_all([
+        Chunk(
+            id="ch-c1-m1",
+            paper_id=p1.id,
+            run_id="run-c1",
+            chunk_index=0,
+            text="Introductory methods note on sample preparation.",
+            token_count=10,
+            page_start=1,
+            page_end=1,
+            section="methods",
+        ),
+        Chunk(
+            id="ch-c1-m2",
+            paper_id=p1.id,
+            run_id="run-c1",
+            chunk_index=1,
+            text="We train convolutional graph encoders with dropout regularization and cosine annealing.",
+            token_count=12,
+            page_start=2,
+            page_end=2,
+            section="methods",
+        ),
+        Chunk(
+            id="ch-c1-r1",
+            paper_id=p1.id,
+            run_id="run-c1",
+            chunk_index=2,
+            text="Our study results report strong model performance on bacterial assays.",
+            token_count=12,
+            page_start=3,
+            page_end=3,
+            section="results",
+        ),
+        Chunk(
+            id="ch-c2-m1",
+            paper_id=p2.id,
+            run_id="run-c2",
+            chunk_index=0,
+            text="Telescope calibration baseline description.",
+            token_count=10,
+            page_start=1,
+            page_end=1,
+            section="methods",
+        ),
+        Chunk(
+            id="ch-c2-m2",
+            paper_id=p2.id,
+            run_id="run-c2",
+            chunk_index=1,
+            text="Convolutional graph encoders with dropout regularization and cosine annealing classify spectra.",
+            token_count=12,
+            page_start=2,
+            page_end=2,
+            section="methods",
+        ),
+        Chunk(
+            id="ch-c2-r1",
+            paper_id=p2.id,
+            run_id="run-c2",
+            chunk_index=2,
+            text="Our study results report strong model performance on exoplanet lightcurves.",
+            token_count=12,
+            page_start=3,
+            page_end=3,
+            section="results",
+        ),
+    ])
+    db_session.commit()
+
+    matrix = compare_papers(db_session, ws.id, p1.id, p2.id, user_id)
+    assert "Paper A and Paper B" in matrix.comparability_summary
+    dims = {d.dimension_id: d for d in matrix.dimensions}
+    assert dims["methodology"].comparable_status == "comparable"
+    assert dims["findings"].comparable_status == "non_comparable"
+
+
+def test_experiment_metric_sentence_ending_period_captured(db_session: Session):
+    """Metrics followed by a sentence-ending period (e.g. 'Accuracy was 92.5.') are extracted."""
+    from backend.app.db.models import Chunk, Paper
+    from backend.app.services.intelligence_service import extract_experiments
+
+    user_id = _get_user_id(db_session)
+    ws = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="MetricPeriodWS")
+    db_session.add(ws)
+    db_session.commit()
+
+    paper = Paper(
+        id=str(uuid.uuid4()),
+        workspace_id=ws.id,
+        title="Metric Period Paper",
+        original_filename="metric_period.pdf",
+        storage_path="metric_period.pdf",
+        size_bytes=1234,
+        sha256=uuid.uuid4().hex,
+        page_count=1,
+        status="ready",
+        current_run_id="run-mp",
+        published_run_id="run-mp",
+    )
+    db_session.add(paper)
+    db_session.add(
+        Chunk(
+            id="ch-mp-1",
+            paper_id=paper.id,
+            run_id="run-mp",
+            chunk_index=0,
+            text="On the held-out benchmark, accuracy was 92.5.",
+            token_count=10,
+            page_start=1,
+            page_end=1,
+            section="results",
+        )
+    )
+    db_session.commit()
+
+    resp = extract_experiments(db_session, paper.id, user_id)
+    assert len(resp.experiments) == 1
+    assert resp.experiments[0].metrics[0].value == "92.5"
