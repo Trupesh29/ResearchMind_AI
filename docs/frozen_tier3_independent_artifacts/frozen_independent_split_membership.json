@@ -1,0 +1,106 @@
+{
+  "frozen_at": "2026-11-26T12:25:00Z",
+  "question_set_sha256": "39b6873c214a1bc31171c10936b9b53d5935c513316272c9e6efc4fc0b38af51",
+  "splits": {
+    "IH01": {
+      "document_id": "sugita_2025_open_access",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH02": {
+      "document_id": "sugita_2025_open_access",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH03": {
+      "document_id": "sugita_2025_open_access",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH04": {
+      "document_id": "sugita_2025_open_access",
+      "split": "independent_held_out",
+      "is_answerable": false
+    },
+    "IH05": {
+      "document_id": "cohan_2019_structural_scaffolds",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH06": {
+      "document_id": "cohan_2019_structural_scaffolds",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH07": {
+      "document_id": "cohan_2019_structural_scaffolds",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH08": {
+      "document_id": "cohan_2019_structural_scaffolds",
+      "split": "independent_held_out",
+      "is_answerable": false
+    },
+    "IH09": {
+      "document_id": "karpukhin_2020_dpr",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH10": {
+      "document_id": "karpukhin_2020_dpr",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH11": {
+      "document_id": "karpukhin_2020_dpr",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH12": {
+      "document_id": "karpukhin_2020_dpr",
+      "split": "independent_held_out",
+      "is_answerable": false
+    },
+    "IH13": {
+      "document_id": "raffel_2020_t5",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH14": {
+      "document_id": "raffel_2020_t5",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH15": {
+      "document_id": "raffel_2020_t5",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH16": {
+      "document_id": "raffel_2020_t5",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH17": {
+      "document_id": "lee_2022_ten_tips",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH18": {
+      "document_id": "lee_2022_ten_tips",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH19": {
+      "document_id": "lee_2022_ten_tips",
+      "split": "independent_held_out",
+      "is_answerable": true
+    },
+    "IH20": {
+      "document_id": "lee_2022_ten_tips",
+      "split": "independent_held_out",
+      "is_answerable": false
+    }
+  }
+}

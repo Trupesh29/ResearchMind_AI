@@ -1,0 +1,126 @@
+{
+  "frozen_at": "2026-11-26T12:25:00Z",
+  "question_set_sha256": "39b6873c214a1bc31171c10936b9b53d5935c513316272c9e6efc4fc0b38af51",
+  "labels": {
+    "IH01": {
+      "gold_span": "two additional methods emerged: self-archiving, and publishing in newly founded open access journals.",
+      "page": 2,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH02": {
+      "gold_span": "so that the conclusions reached in the publication can be checked and verified.",
+      "page": 3,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH03": {
+      "gold_span": "A representative\u2014and perhaps the most challenging\u2014issue is breaking free from the Version of Record doctrine.",
+      "page": 3,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH04": {
+      "gold_span": "",
+      "page": null,
+      "is_answerable": false,
+      "relevance_grade": 0
+    },
+    "IH05": {
+      "gold_span": "tune model parameters using the AdaDelta optimizer (Zeiler, 2012) with gradi- ent clipping threshold of 5.0.",
+      "page": 3,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH06": {
+      "gold_span": "850 crowdsource workers who made a total of 29,926 annotations",
+      "page": 5,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH07": {
+      "gold_span": "BiLSTM-Attn w/ ELMo + both scaffolds 84.0",
+      "page": 7,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH08": {
+      "gold_span": "",
+      "page": null,
+      "is_answerable": false,
+      "relevance_grade": 0
+    },
+    "IH09": {
+      "gold_span": "take the representation at the [CLS] token as the output, so d = 768.",
+      "page": 3,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH10": {
+      "gold_span": "split each article into multiple, disjoint text blocks of 100 words as passages, serving as our basic retrieval units, following (Wang et al., 2019), which results in 21,015,324 passages in the end.",
+      "page": 4,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH11": {
+      "gold_span": "processing 995.0 questions per second, returning top 100",
+      "page": 7,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH12": {
+      "gold_span": "",
+      "page": null,
+      "is_answerable": false,
+      "relevance_grade": 0
+    },
+    "IH13": {
+      "gold_span": "We discarded any page with fewer than 5 sentences and only retained lines that contained at least 3 words.",
+      "page": 6,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH14": {
+      "gold_span": "In total, this results in a model with about 220 million parameters.",
+      "page": 11,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH15": {
+      "gold_span": "For all experiments, we use a vocabulary of 32,000 wordpieces.",
+      "page": 12,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH16": {
+      "gold_span": "we design an objective that randomly samples and then drops out 15% of tokens in the input sequence.",
+      "page": 13,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH17": {
+      "gold_span": "Such models include logistic regression, random forests,",
+      "page": 5,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH18": {
+      "gold_span": "The use of nondeterministic algorithms, often by default, is a specific reproducibility pitfall that is often missed in applying deep learning.",
+      "page": 6,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH19": {
+      "gold_span": "Pre trained models can be obtained from public repositories, such as Kipoi [80] for genomics or Hugging Face [81] for biomedical text",
+      "page": 8,
+      "is_answerable": true,
+      "relevance_grade": 2
+    },
+    "IH20": {
+      "gold_span": "",
+      "page": null,
+      "is_answerable": false,
+      "relevance_grade": 0
+    }
+  }
+}

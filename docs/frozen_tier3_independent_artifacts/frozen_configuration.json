@@ -1,0 +1,22 @@
+{
+  "chunk_config": {
+    "target_chunk_tokens": 200,
+    "target_overlap_tokens": 40,
+    "max_sequence_limit_tokens": 256,
+    "units": "tokens",
+    "tokenizer": "sentence-transformers/all-MiniLM-L6-v2",
+    "tokenizer_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+    "exclude_references": true
+  },
+  "retrieval_config": {
+    "dense_model": "sentence-transformers/all-MiniLM-L6-v2",
+    "model_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+    "dimension": 384,
+    "normalization": "l2",
+    "sparse_bm25_k1": 1.5,
+    "sparse_bm25_b": 0.75,
+    "fusion": "RRF",
+    "rrf_k": 60,
+    "top_k": 20
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "freeze_timestamp": "2026-11-26T11:45:30.440594+00:00",
+  "code_identity": {
+    "head_sha": "a2f4517c5c73799af2d409f3c5b2da0354b59ca8",
+    "backend_diff_sha256": "971b75b3ff2d3c64ea2c84adc5c3a928ef5e4ce883167fad6227bbd881b2b51f",
+    "scripts_diff_sha256": "e97cdf2a1a7469aa4a77f1268b18b4e377882780565a8a44277a76eb2c4633b8"
+  },
+  "corpus_manifest_sha256": "e27f7890c4733ffe67e3c9456e0f5940f6c1617f447fd68328127699118c5c09",
+  "config_sha256": "0882fb385b537f480ea0155285e9c06af59b0a5f0b6b5be378ce1d70841fa9e8",
+  "targets_sha256": "8c825d68c89fcee931412dd1d8109ddb3f0b69ed4202befdcec02f61feb0cade",
+  "source_label_rules": {
+    "total_queries": 20,
+    "answerable": 16,
+    "unanswerable": 4,
+    "require_verbatim_non_reference_span": true,
+    "require_zero_overlap_with_prior_55_queries_and_spans": true
+  },
+  "performance_workload": {
+    "governed_workload": "warm_query_ms",
+    "metric": "mean",
+    "max_ms": 750.0,
+    "timing_boundary": "in-process retrieve_passages() wall-clock per query",
+    "warmup_count": 5,
+    "sample_count": 30,
+    "aggregation": "arithmetic_mean"
+  },
+  "inspection_and_change_protocol": "Protocol frozen prior to authoring independent held-out questions. Execute once via scripts/evaluate_retrieval.py --real-corpus --fresh-fixtures data/evaluation/real_corpus_independent_held_out_fixtures.json --frozen-dir docs/frozen_tier3_independent_artifacts --evaluation-provenance fresh_untouched_held_out. Do not edit labels or targets after execution; any corrective tuning invalidates untouched status.",
+  "question_set_sha256": "39b6873c214a1bc31171c10936b9b53d5935c513316272c9e6efc4fc0b38af51",
+  "freeze_complete": true,
+  "question_set_frozen_at": "2026-11-26T12:25:00Z"
+}
