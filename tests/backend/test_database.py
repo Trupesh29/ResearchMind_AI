@@ -1248,7 +1248,9 @@ def test_multirun_page_generation_preservation_matrix(temp_test_dir):
         )
     command.upgrade(cfg, "head")
     with engine.connect() as c:
-        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == ("0013_add_intelligence_reports_and_summaries")
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == (
+            "0013_add_intelligence_reports_and_summaries"
+        )
 
     engine.dispose()
 
@@ -1284,7 +1286,9 @@ def test_clean_install_and_already_0005_upgrade(temp_test_dir):
         )
     command.upgrade(cfg, "head")
     with engine.connect() as c:
-        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == ("0013_add_intelligence_reports_and_summaries")
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == (
+            "0013_add_intelligence_reports_and_summaries"
+        )
 
     engine.dispose()
 
