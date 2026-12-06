@@ -204,14 +204,26 @@ def test_retrieval_candidate_anti_starvation_and_scope_filtering(
         ws,
         "Paper A Quantum Surface Codes",
         [
-            {"text": "Surface code quantum error correction requires physical qubit error rates below threshold.", "section": "intro", "page": 1},
-            {"text": "Syndrome measurement cycles detect phase flip and bit flip errors reliably.", "section": "methods", "page": 2},
+            {
+                "text": "Surface code quantum error correction requires physical qubit error rates below threshold.",
+                "section": "intro",
+                "page": 1,
+            },
+            {
+                "text": "Syndrome measurement cycles detect phase flip and bit flip errors reliably.",
+                "section": "methods",
+                "page": 2,
+            },
         ],
     )
 
     # Paper B (Unselected paper): has 40 chunks loaded with identical query terms
     b_chunks = [
-        {"text": f"Quantum error correction with physical qubits and syndrome measurement repetition {i}.", "section": "methods", "page": i}
+        {
+            "text": f"Quantum error correction with physical qubits and syndrome measurement repetition {i}.",
+            "section": "methods",
+            "page": i,
+        }
         for i in range(1, 41)
     ]
     paper_b, chunks_b = _create_ready_paper_with_chunks(
@@ -222,7 +234,9 @@ def test_retrieval_candidate_anti_starvation_and_scope_filtering(
     )
 
     # Publish index containing both Paper A and Paper B
-    idx = build_and_publish_workspace_index(db_session, ws.id, target_paper_id=paper_a.id, target_run_id=paper_a.current_run_id)
+    idx = build_and_publish_workspace_index(
+        db_session, ws.id, target_paper_id=paper_a.id, target_run_id=paper_a.current_run_id
+    )
     assert idx.status == "active"
     paper_b.status = "ready"
     paper_b.published_run_id = paper_b.current_run_id
@@ -264,12 +278,24 @@ def test_retrieval_excludes_reference_chunks_by_default(
         ws,
         "Paper With References",
         [
-            {"text": "We present novel methods for deep reinforcement learning.", "section": "abstract", "page": 1, "is_excluded": False},
-            {"text": "Sutton and Barto 1998 Reinforcement Learning An Introduction MIT Press Cambridge.", "section": "references", "page": 5, "is_excluded": True},
+            {
+                "text": "We present novel methods for deep reinforcement learning.",
+                "section": "abstract",
+                "page": 1,
+                "is_excluded": False,
+            },
+            {
+                "text": "Sutton and Barto 1998 Reinforcement Learning An Introduction MIT Press Cambridge.",
+                "section": "references",
+                "page": 5,
+                "is_excluded": True,
+            },
         ],
     )
 
-    idx = build_and_publish_workspace_index(db_session, ws.id, target_paper_id=paper.id, target_run_id=paper.current_run_id)
+    idx = build_and_publish_workspace_index(
+        db_session, ws.id, target_paper_id=paper.id, target_run_id=paper.current_run_id
+    )
     assert idx.status == "active"
 
     req = RetrievalQueryRequest(
@@ -317,8 +343,16 @@ def test_retrieval_modes_dense_sparse_hybrid(
         ws,
         "Modes Test Paper",
         [
-            {"text": "Attention mechanisms allow transformers to process sequential tokens in parallel.", "section": "intro", "page": 1},
-            {"text": "Multi-head attention projects queries keys and values into distinct subspace representations.", "section": "architecture", "page": 2},
+            {
+                "text": "Attention mechanisms allow transformers to process sequential tokens in parallel.",
+                "section": "intro",
+                "page": 1,
+            },
+            {
+                "text": "Multi-head attention projects queries keys and values into distinct subspace representations.",
+                "section": "architecture",
+                "page": 2,
+            },
         ],
     )
     build_and_publish_workspace_index(db_session, ws.id, target_paper_id=paper.id, target_run_id=paper.current_run_id)
@@ -377,7 +411,13 @@ def test_retrieval_tombstone_and_reprocess_safety(
         db_session,
         ws,
         "Paper To Invalidate",
-        [{"text": "Important research finding that must be invalidated upon deletion.", "section": "results", "page": 1}],
+        [
+            {
+                "text": "Important research finding that must be invalidated upon deletion.",
+                "section": "results",
+                "page": 1,
+            }
+        ],
     )
     build_and_publish_workspace_index(db_session, ws.id, target_paper_id=paper.id, target_run_id=paper.current_run_id)
 
@@ -399,3 +439,486 @@ def test_retrieval_tombstone_and_reprocess_safety(
     with pytest.raises(Exception) as exc_info:
         retrieve_passages(db_session, user_id=user_id, request=req)
     assert "not ready for retrieval" in str(exc_info.value)
+
+
+def test_warm_cache_hit_avoids_disk_reparse_and_double_load(
+    isolated_env: dict,
+    db_session: Session,
+    monkeypatch,
+):
+    """Verify warm queries reuse verified in-memory index artifacts without re-parsing BM25/FAISS from disk."""
+    import backend.app.services.index_service as index_service
+    from backend.app.services.index_service import clear_index_artifact_cache
+
+    clear_index_artifact_cache()
+    user_id = _get_user_id(db_session)
+    ws = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="CacheHitWS")
+    db_session.add(ws)
+    db_session.commit()
+
+    paper, _ = _create_ready_paper_with_chunks(
+        db_session,
+        ws,
+        "Cached Paper",
+        [{"text": "Deterministic reciprocal rank fusion retrieval benchmark.", "section": "body", "page": 1}],
+    )
+    build_and_publish_workspace_index(db_session, ws.id, target_paper_id=paper.id, target_run_id=paper.current_run_id)
+
+    deserialize_calls = 0
+    orig_deserialize = index_service._load_bm25_artifact
+
+    def _counting_deserialize(data: bytes):
+        nonlocal deserialize_calls
+        deserialize_calls += 1
+        return orig_deserialize(data)
+
+    monkeypatch.setattr(index_service, "_load_bm25_artifact", _counting_deserialize)
+
+    req = RetrievalQueryRequest(workspace_id=ws.id, query="reciprocal rank fusion", selected_paper_ids=[paper.id])
+    res1 = retrieve_passages(db_session, user_id=user_id, request=req)
+    assert len(res1.passages) == 1
+    assert deserialize_calls == 1, f"Expected single BM25 deserialization on cold miss, got {deserialize_calls}"
+
+    res2 = retrieve_passages(db_session, user_id=user_id, request=req)
+    assert len(res2.passages) == 1
+    assert deserialize_calls == 1, f"Expected 0 additional BM25 deserializations on warm hit, got {deserialize_calls}"
+
+
+def test_warm_cache_invalidation_on_rebuild(
+    isolated_env: dict,
+    db_session: Session,
+):
+    """Verify publishing a new index version invalidates stale cached artifacts immediately."""
+    user_id = _get_user_id(db_session)
+    ws = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="RebuildCacheWS")
+    db_session.add(ws)
+    db_session.commit()
+
+    p1, _ = _create_ready_paper_with_chunks(
+        db_session, ws, "Paper V1", [{"text": "Alpha quantum entanglement study.", "section": "intro", "page": 1}]
+    )
+    build_and_publish_workspace_index(db_session, ws.id, target_paper_id=p1.id, target_run_id=p1.current_run_id)
+
+    res1 = retrieve_passages(
+        db_session,
+        user_id=user_id,
+        request=RetrievalQueryRequest(workspace_id=ws.id, query="quantum entanglement", selected_paper_ids=[p1.id]),
+    )
+    assert res1.diagnostics.index_version == 1
+
+    p2, _ = _create_ready_paper_with_chunks(
+        db_session, ws, "Paper V2", [{"text": "Beta photon interferometry measurements.", "section": "methods", "page": 2}]
+    )
+    build_and_publish_workspace_index(db_session, ws.id, target_paper_id=p2.id, target_run_id=p2.current_run_id)
+
+    res2 = retrieve_passages(
+        db_session,
+        user_id=user_id,
+        request=RetrievalQueryRequest(workspace_id=ws.id, query="photon interferometry", selected_paper_ids=[p2.id]),
+    )
+    assert res2.diagnostics.index_version == 2
+    assert len(res2.passages) == 1
+    assert res2.passages[0].paper_id == p2.id
+
+
+def test_warm_cache_detects_artifact_corruption_and_missing_file(
+    isolated_env: dict,
+    db_session: Session,
+):
+    """Verify modifying or deleting an artifact file on disk after warm caching fails closed."""
+    from pathlib import Path
+
+    from backend.app.core.errors import AppException
+    from backend.app.services.index_service import get_active_workspace_index
+
+    user_id = _get_user_id(db_session)
+    ws = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="CorruptCacheWS")
+    db_session.add(ws)
+    db_session.commit()
+
+    p1, _ = _create_ready_paper_with_chunks(
+        db_session, ws, "Corruptible", [{"text": "Integrity verification must detect tampering.", "section": "body", "page": 1}]
+    )
+    build_and_publish_workspace_index(db_session, ws.id, target_paper_id=p1.id, target_run_id=p1.current_run_id)
+
+    req = RetrievalQueryRequest(workspace_id=ws.id, query="Integrity verification", selected_paper_ids=[p1.id])
+    assert len(retrieve_passages(db_session, user_id=user_id, request=req).passages) == 1
+
+    active_idx = get_active_workspace_index(db_session, ws.id)
+    assert active_idx is not None
+    bm25_file = Path(active_idx.bm25_path)
+    original_bm25 = bm25_file.read_bytes()
+    bm25_file.write_text("{CORRUPTED_JSON", encoding="utf-8")
+
+    with pytest.raises(AppException) as exc_info:
+        retrieve_passages(db_session, user_id=user_id, request=req)
+    assert "integrity" in str(exc_info.value).lower() or "checksum" in str(exc_info.value).lower()
+
+    # Also verify missing file fails closed
+    bm25_file.write_bytes(original_bm25)
+    assert len(retrieve_passages(db_session, user_id=user_id, request=req).passages) == 1
+    Path(active_idx.faiss_path).unlink()
+    with pytest.raises(AppException):
+        retrieve_passages(db_session, user_id=user_id, request=req)
+
+
+def test_warm_cache_cross_workspace_isolation(
+    isolated_env: dict,
+    db_session: Session,
+):
+    """Verify two workspaces with identical index_version=1 never share cached index artifacts."""
+    user_id = _get_user_id(db_session)
+    ws_a = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="IsoWS_A")
+    ws_b = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="IsoWS_B")
+    db_session.add_all([ws_a, ws_b])
+    db_session.commit()
+
+    pa, _ = _create_ready_paper_with_chunks(
+        db_session, ws_a, "Apple Paper", [{"text": "Orchard apple cultivation genetics.", "section": "body", "page": 1}]
+    )
+    pb, _ = _create_ready_paper_with_chunks(
+        db_session, ws_b, "Banana Paper", [{"text": "Tropical banana ripening enzymes.", "section": "body", "page": 1}]
+    )
+    build_and_publish_workspace_index(db_session, ws_a.id, target_paper_id=pa.id, target_run_id=pa.current_run_id)
+    build_and_publish_workspace_index(db_session, ws_b.id, target_paper_id=pb.id, target_run_id=pb.current_run_id)
+
+    res_a = retrieve_passages(
+        db_session,
+        user_id=user_id,
+        request=RetrievalQueryRequest(workspace_id=ws_a.id, query="apple cultivation", selected_paper_ids=[pa.id]),
+    )
+    res_b = retrieve_passages(
+        db_session,
+        user_id=user_id,
+        request=RetrievalQueryRequest(workspace_id=ws_b.id, query="banana ripening", selected_paper_ids=[pb.id]),
+    )
+    assert res_a.passages[0].paper_id == pa.id
+    assert res_b.passages[0].paper_id == pb.id
+
+
+def test_warm_cache_thread_safety_concurrent_queries(
+    isolated_env: dict,
+    db_session: Session,
+):
+    """Verify concurrent threads querying the cached index return consistent results without races."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sqlalchemy.orm import sessionmaker
+
+    user_id = _get_user_id(db_session)
+    ws = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="ConcurrentWS")
+    db_session.add(ws)
+    db_session.commit()
+
+    p1, _ = _create_ready_paper_with_chunks(
+        db_session,
+        ws,
+        "Concurrent Paper",
+        [{"text": "Thread safe concurrent vector and keyword search.", "section": "body", "page": 1}],
+    )
+    build_and_publish_workspace_index(db_session, ws.id, target_paper_id=p1.id, target_run_id=p1.current_run_id)
+    ws_id = ws.id
+    paper_id = p1.id
+
+    SessionMaker = sessionmaker(bind=db_session.get_bind(), autocommit=False, autoflush=False)
+
+    def _run_query(_i: int) -> str:
+        with SessionMaker() as thread_db:
+            res = retrieve_passages(
+                thread_db,
+                user_id=user_id,
+                request=RetrievalQueryRequest(
+                    workspace_id=ws_id, query="concurrent vector search", selected_paper_ids=[paper_id]
+                ),
+            )
+            return res.passages[0].chunk_id
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        chunk_ids = list(pool.map(_run_query, range(12)))
+
+    assert len(set(chunk_ids)) == 1
+
+
+def test_warm_cache_detects_same_size_mtime_preserved_corruption(
+    isolated_env: dict,
+    db_session: Session,
+):
+    """Verify arbitrary byte corruption with identical size and restored mtime is detected immediately."""
+    import os
+    from pathlib import Path
+
+    from backend.app.core.errors import AppException
+    from backend.app.services.index_service import clear_index_artifact_cache, get_active_workspace_index
+
+    clear_index_artifact_cache()
+    user_id = _get_user_id(db_session)
+    ws = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="SameSizeMtimeWS")
+    db_session.add(ws)
+    db_session.commit()
+
+    p1, _ = _create_ready_paper_with_chunks(
+        db_session,
+        ws,
+        "Cryptographic Integrity Paper",
+        [{"text": "Every lookup must detect arbitrary on-disk byte tampering.", "section": "body", "page": 1}],
+    )
+    build_and_publish_workspace_index(db_session, ws.id, target_paper_id=p1.id, target_run_id=p1.current_run_id)
+
+    req = RetrievalQueryRequest(workspace_id=ws.id, query="arbitrary on-disk byte tampering", selected_paper_ids=[p1.id])
+    assert len(retrieve_passages(db_session, user_id=user_id, request=req).passages) == 1
+
+    active_idx = get_active_workspace_index(db_session, ws.id)
+    assert active_idx is not None
+
+    bm25_file = Path(active_idx.bm25_path)
+    orig_stat = os.stat(bm25_file)
+    orig_bytes = bm25_file.read_bytes()
+    mutated = bytearray(orig_bytes)
+    mutated[len(mutated) // 2] ^= 0x01  # Flip 1 bit without changing file size
+    bm25_file.write_bytes(bytes(mutated))
+    os.utime(bm25_file, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+
+    assert os.stat(bm25_file).st_size == orig_stat.st_size
+    assert os.stat(bm25_file).st_mtime_ns == orig_stat.st_mtime_ns
+
+    with pytest.raises(AppException) as exc_info:
+        retrieve_passages(db_session, user_id=user_id, request=req)
+    assert "integrity" in str(exc_info.value).lower() or "checksum" in str(exc_info.value).lower()
+
+
+def test_warm_cache_capacity_bound(
+    isolated_env: dict,
+    db_session: Session,
+):
+    """Verify cache stays bounded at its maximum number of entries."""
+    from backend.app.services.index_service import (
+        _INDEX_ARTIFACT_CACHE_MAX_ENTRIES,
+        _index_artifact_cache,
+        clear_index_artifact_cache,
+    )
+
+    clear_index_artifact_cache()
+    assert len(_index_artifact_cache) == 0
+
+    user_id = _get_user_id(db_session)
+    # Create > max_entries workspaces/indexes and query each
+    for i in range(_INDEX_ARTIFACT_CACHE_MAX_ENTRIES + 3):
+        ws = Workspace(id=str(uuid.uuid4()), user_id=user_id, name=f"BoundedWS_{i}")
+        db_session.add(ws)
+        db_session.commit()
+        p, _ = _create_ready_paper_with_chunks(
+            db_session, ws, f"Bounded_{i}", [{"text": f"Bounded cache entry {i}.", "section": "body", "page": 1}]
+        )
+        build_and_publish_workspace_index(db_session, ws.id, target_paper_id=p.id, target_run_id=p.current_run_id)
+        retrieve_passages(
+            db_session,
+            user_id=user_id,
+            request=RetrievalQueryRequest(workspace_id=ws.id, query=f"entry {i}", selected_paper_ids=[p.id]),
+        )
+        assert len(_index_artifact_cache) <= _INDEX_ARTIFACT_CACHE_MAX_ENTRIES
+
+
+def test_workspace_clear_fences_inflight_artifact_load(
+    isolated_env: dict,
+    db_session: Session,
+    monkeypatch,
+):
+    """A load started before workspace invalidation must not repopulate the cache afterward."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import backend.app.services.index_service as index_service
+    from backend.app.services.index_service import (
+        _index_artifact_cache,
+        build_and_publish_workspace_index,
+        clear_index_artifact_cache,
+        get_active_workspace_index,
+        load_and_verify_index_artifacts,
+    )
+
+    clear_index_artifact_cache()
+    user_id = _get_user_id(db_session)
+    ws = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="InFlightClearWS")
+    db_session.add(ws)
+    db_session.commit()
+    paper, _ = _create_ready_paper_with_chunks(
+        db_session,
+        ws,
+        "In-flight cache paper",
+        [{"text": "Cache invalidation must fence in-flight artifact loads.", "section": "body", "page": 1}],
+    )
+    build_and_publish_workspace_index(db_session, ws.id, target_paper_id=paper.id, target_run_id=paper.current_run_id)
+
+    active_idx = get_active_workspace_index(db_session, ws.id)
+    assert active_idx is not None
+    clear_index_artifact_cache(ws.id)
+    load_started = threading.Event()
+    resume_load = threading.Event()
+    original_deserialize = index_service._load_bm25_artifact
+
+    def _paused_deserialize(data: bytes):
+        load_started.set()
+        if not resume_load.wait(timeout=10):
+            raise TimeoutError("Timed out waiting to resume the in-flight artifact load.")
+        return original_deserialize(data)
+
+    monkeypatch.setattr(index_service, "_load_bm25_artifact", _paused_deserialize)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(load_and_verify_index_artifacts, active_idx)
+        try:
+            assert load_started.wait(timeout=10), "Artifact load did not reach the controlled pause."
+            clear_index_artifact_cache(ws.id)
+        finally:
+            resume_load.set()
+        assert future.result(timeout=10) is not None
+
+    assert not any(entry.workspace_id == ws.id for entry in _index_artifact_cache.values())
+
+
+def test_per_key_single_flight_coordination_reuses_one_load(
+    isolated_env: dict,
+    db_session: Session,
+    monkeypatch,
+):
+    """Concurrent misses for the same cache_key share one disk load while different keys load independently."""
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    import backend.app.services.index_service as index_service
+    from backend.app.services.index_service import (
+        build_and_publish_workspace_index,
+        clear_index_artifact_cache,
+        get_active_workspace_index,
+        load_and_verify_index_artifacts,
+    )
+
+    clear_index_artifact_cache()
+    user_id = _get_user_id(db_session)
+    ws_a = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="SingleFlightWS_A")
+    ws_b = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="SingleFlightWS_B")
+    db_session.add_all([ws_a, ws_b])
+    db_session.commit()
+
+    p_a, _ = _create_ready_paper_with_chunks(
+        db_session,
+        ws_a,
+        "Single Flight Paper A",
+        [{"text": "Single flight coordination test for workspace A.", "section": "body", "page": 1}],
+    )
+    p_b, _ = _create_ready_paper_with_chunks(
+        db_session,
+        ws_b,
+        "Single Flight Paper B",
+        [{"text": "Independent key loading test for workspace B.", "section": "body", "page": 1}],
+    )
+    build_and_publish_workspace_index(db_session, ws_a.id, target_paper_id=p_a.id, target_run_id=p_a.current_run_id)
+    build_and_publish_workspace_index(db_session, ws_b.id, target_paper_id=p_b.id, target_run_id=p_b.current_run_id)
+
+    idx_a = get_active_workspace_index(db_session, ws_a.id)
+    idx_b = get_active_workspace_index(db_session, ws_b.id)
+    assert idx_a is not None and idx_b is not None
+
+    clear_index_artifact_cache()
+    load_counts = {"a": 0, "b": 0}
+    count_lock = threading.Lock()
+    a_started = threading.Event()
+    release_a = threading.Event()
+    original_deserialize = index_service._load_bm25_artifact
+
+    def _tracked_deserialize(data: bytes):
+        text = data.decode("utf-8", errors="ignore")
+        if p_a.id in text:
+            with count_lock:
+                load_counts["a"] += 1
+            a_started.set()
+            if not release_a.wait(timeout=10):
+                raise TimeoutError("Timed out waiting for release_a")
+        else:
+            with count_lock:
+                load_counts["b"] += 1
+        return original_deserialize(data)
+
+    monkeypatch.setattr(index_service, "_load_bm25_artifact", _tracked_deserialize)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_a1 = pool.submit(load_and_verify_index_artifacts, idx_a)
+        assert a_started.wait(timeout=10), "First load for idx_a did not start"
+        # Concurrent miss for the SAME key (idx_a) and a DIFFERENT key (idx_b)
+        f_a2 = pool.submit(load_and_verify_index_artifacts, idx_a)
+        f_b = pool.submit(load_and_verify_index_artifacts, idx_b)
+        # idx_b must complete independently while idx_a is still blocked
+        assert f_b.result(timeout=10) is not None
+        release_a.set()
+        res_a1 = f_a1.result(timeout=10)
+        res_a2 = f_a2.result(timeout=10)
+
+    assert res_a1 is not None and res_a2 is not None
+    assert load_counts["a"] == 1
+    assert load_counts["b"] == 1
+
+
+def test_search_dense_and_sparse_probes_reuse_verified_artifacts_without_reread(
+    isolated_env: dict,
+    db_session: Session,
+    monkeypatch,
+):
+    """search_dense and search_sparse reuse verified artifacts from load_and_verify_index_artifacts."""
+    import backend.app.services.index_service as index_service
+    from backend.app.services.bm25_service import BM25Index
+    from backend.app.services.index_service import (
+        build_and_publish_workspace_index,
+        search_dense,
+        search_sparse,
+    )
+
+    user_id = _get_user_id(db_session)
+    ws = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="ProbeReuseWS")
+    db_session.add(ws)
+    db_session.commit()
+    paper, _ = _create_ready_paper_with_chunks(
+        db_session,
+        ws,
+        "Probe Reuse Paper",
+        [{"text": "Attention mechanisms compute weighted token representations.", "section": "body", "page": 1}],
+    )
+    build_and_publish_workspace_index(db_session, ws.id, target_paper_id=paper.id, target_run_id=paper.current_run_id)
+
+    # Warm the cache first, then forbid any redundant disk reads in the probes
+    assert search_sparse(db_session, ws.id, "attention mechanisms", top_k=5)
+    assert search_dense(db_session, ws.id, "attention mechanisms", top_k=5)
+
+    class _NoReadFaiss:
+        def read_index(self, *args, **kwargs):
+            raise AssertionError("search_dense must not call read_index redundantly")
+
+    monkeypatch.setattr(index_service, "_get_faiss", lambda: _NoReadFaiss())
+    monkeypatch.setattr(
+        BM25Index,
+        "load",
+        classmethod(lambda cls, *a, **kw: (_ for _ in ()).throw(AssertionError("search_sparse must not call BM25Index.load"))),
+    )
+
+    sparse_hits = search_sparse(db_session, ws.id, "attention mechanisms", top_k=5)
+    dense_hits = search_dense(db_session, ws.id, "attention mechanisms", top_k=5)
+    assert len(sparse_hits) == 1
+    assert len(dense_hits) == 1
+
+
+def test_bm25_artifact_validation_rejects_malformed_payload():
+    """_load_bm25_artifact rejects non-object or length-mismatched payloads."""
+    import json
+    import pytest
+    from backend.app.services.index_service import _load_bm25_artifact
+
+    with pytest.raises(ValueError):
+        _load_bm25_artifact(b"[]")
+
+    bad_lengths = json.dumps({
+        "corpus_size": 2,
+        "doc_ids": ["d1"],
+        "paper_ids": ["p1", "p2"],
+        "doc_lengths": [10, 10],
+        "idf": {},
+        "inverted_index": {},
+    }).encode("utf-8")
+    with pytest.raises(ValueError):
+        _load_bm25_artifact(bad_lengths)
