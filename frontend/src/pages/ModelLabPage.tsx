@@ -5,10 +5,6 @@ import {
   Activity,
   BarChart3,
   Terminal,
-  CheckCircle2,
-  Cpu,
-  Layers,
-  TrendingUp,
 } from "lucide-react";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
@@ -22,8 +18,6 @@ interface ModelLabPageProps {
 
 export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
   const [reports, setReports] = useState<ModelLabReportsResponse | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [selectedSplit, setSelectedSplit] = useState<"dev" | "test">("test");
 
   useEffect(() => {
     let cancelled = false;
@@ -32,12 +26,10 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
       .then((data) => {
         if (!cancelled) {
           setReports(data);
-          setLoading(false);
         }
       })
       .catch((err) => {
         console.error("Failed to fetch model lab reports", err);
-        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
@@ -45,9 +37,6 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
   }, []);
 
   const testReport = reports?.test_evaluation;
-  const baselinesReport = reports?.baselines;
-  const readinessReport = reports?.readiness;
-  const distilbertReport = reports?.distilbert_trial;
 
   return (
     <div
@@ -281,7 +270,7 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
             </div>
             <div style={{ display: "flex", gap: "8px" }}>
               <Badge variant="neutral">Verified Test Split</Badge>
-              <Badge variant="soft">1,861 Samples</Badge>
+              <Badge variant="neutral">1,861 Samples</Badge>
             </div>
           </div>
 
