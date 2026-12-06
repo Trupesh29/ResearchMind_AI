@@ -1,0 +1,243 @@
+{
+  "benchmark_version": "2.0.0-real-corpus",
+  "evaluation_type": "Real Multi-Paper Academic Corpus Retrieval Benchmark",
+  "dataset_notes": "Corpus contains 5 reviewed real research papers ingested through real worker pipeline with pinned MiniLM embeddings, plus 1 unextractable scanned negative control.",
+  "date": "2026-11-24T15:03:10Z",
+  "hardware": "Local CPU (Intel/AMD x86_64, Windows)",
+  "models": {
+    "dense": "sentence-transformers/all-MiniLM-L6-v2 (revision 1110a243fdf4706b3f48f1d95db1a4f5529b4d41)",
+    "sparse": "Okapi BM25 (k1=1.5, b=0.75)",
+    "fusion": "RRF (k=60)"
+  },
+  "split_summary": {
+    "total_queries": 35,
+    "calibration": 14,
+    "calibration_answerable": 11,
+    "calibration_unanswerable": 3,
+    "held_out": 21,
+    "held_out_answerable": 17,
+    "held_out_unanswerable": 4
+  },
+  "documents": [
+    {
+      "id": "sugita_2025_open_access",
+      "filename": "c05115be-9c82-49b0-bdc7-525e7357e0f9.pdf",
+      "title": "The current state of open access",
+      "sha256": "a29a32a9a930b52037516bd4b5708a569b0e206c72bbb7973b0f79ace7e21b91",
+      "status": "ready",
+      "chunk_count": 13,
+      "is_generated_fixture": false
+    },
+    {
+      "id": "cohan_2019_structural_scaffolds",
+      "filename": "cohan_2019_structural_scaffolds.pdf",
+      "title": "Structural Scaffolds for Citation Intent Classification in Scientific Publications",
+      "sha256": "01a4727c45f7418c0135124f4ebe61dc13e4bfebba616cef1a43cde1cf56c32f",
+      "status": "ready",
+      "chunk_count": 76,
+      "is_generated_fixture": false
+    },
+    {
+      "id": "karpukhin_2020_dpr",
+      "filename": "karpukhin_2020_dpr.pdf",
+      "title": "Dense Passage Retrieval for Open-Domain Question Answering",
+      "sha256": "2abfc7991519be2b8ce30215905516fdb593218b7bf59e50ece0d8a088a7c4d5",
+      "status": "ready",
+      "chunk_count": 91,
+      "is_generated_fixture": false
+    },
+    {
+      "id": "raffel_2020_t5",
+      "filename": "raffel_2020_t5.pdf",
+      "title": "Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer",
+      "sha256": "66cf9f77e46691853703eb6982dea337a53361d509fb99be719b5410c5467e41",
+      "status": "ready",
+      "chunk_count": 362,
+      "is_generated_fixture": false
+    },
+    {
+      "id": "lee_2022_ten_tips",
+      "filename": "lee_2022_ten_tips.pdf",
+      "title": "Ten quick tips for deep learning in biology",
+      "sha256": "4f213ac79bfd0ef7f01431bae567a54c74ab9aa8d8f6ea62577517892d496380",
+      "status": "ready",
+      "chunk_count": 131,
+      "is_generated_fixture": false
+    }
+  ],
+  "negative_control": {
+    "filename": "scanned_unextractable_control.pdf",
+    "status": "failed",
+    "chunk_count": 0,
+    "rejection_verified": true,
+    "error_message": null
+  },
+  "controls_verification": {
+    "reference_exclusion": true,
+    "selection_starvation": true,
+    "stale_generation_isolation": true
+  },
+  "calibration_results": {
+    "sparse": {
+      "recall_at_5": 1.0,
+      "mrr_at_10": 0.9091,
+      "ndcg_at_10": 0.9329,
+      "latency_ms": {
+        "cold_ms": 523.91,
+        "warm_mean_ms": 516.51,
+        "warm_p50_ms": 507.66,
+        "warm_p95_ms": 550.25,
+        "mean": 517.18,
+        "p50": 507.66,
+        "p95": 550.25
+      },
+      "unanswerable": {
+        "count": 3,
+        "max_score_mean": 11.0556,
+        "max_score_max": 12.5925
+      },
+      "counts": {
+        "answerable": 11,
+        "unanswerable": 3,
+        "total": 14
+      }
+    },
+    "dense": {
+      "recall_at_5": 1.0,
+      "mrr_at_10": 0.9545,
+      "ndcg_at_10": 0.9664,
+      "latency_ms": {
+        "cold_ms": 294.07,
+        "warm_mean_ms": 372.06,
+        "warm_p50_ms": 368.33,
+        "warm_p95_ms": 413.24,
+        "mean": 364.97,
+        "p50": 365.19,
+        "p95": 413.24
+      },
+      "unanswerable": {
+        "count": 3,
+        "max_score_mean": 0.3004,
+        "max_score_max": 0.3593
+      },
+      "counts": {
+        "answerable": 11,
+        "unanswerable": 3,
+        "total": 14
+      }
+    },
+    "hybrid": {
+      "recall_at_5": 1.0,
+      "mrr_at_10": 1.0,
+      "ndcg_at_10": 1.0,
+      "latency_ms": {
+        "cold_ms": 639.8,
+        "warm_mean_ms": 639.98,
+        "warm_p50_ms": 607.65,
+        "warm_p95_ms": 835.75,
+        "mean": 639.97,
+        "p50": 607.65,
+        "p95": 835.75
+      },
+      "unanswerable": {
+        "count": 3,
+        "max_score_mean": 0.0313,
+        "max_score_max": 0.0323
+      },
+      "counts": {
+        "answerable": 11,
+        "unanswerable": 3,
+        "total": 14
+      }
+    }
+  },
+  "calibrated_targets": {
+    "recall_at_5": 0.85,
+    "mrr_at_10": 0.8,
+    "ndcg_at_10": 0.8,
+    "max_mean_latency_ms": 750.0
+  },
+  "held_out_results": {
+    "sparse": {
+      "recall_at_5": 0.9412,
+      "mrr_at_10": 0.9191,
+      "ndcg_at_10": 0.938,
+      "latency_ms": {
+        "cold_ms": 536.93,
+        "warm_mean_ms": 541.58,
+        "warm_p50_ms": 537.88,
+        "warm_p95_ms": 662.33,
+        "mean": 541.31,
+        "p50": 536.93,
+        "p95": 662.33
+      },
+      "unanswerable": {
+        "count": 4,
+        "max_score_mean": 14.4975,
+        "max_score_max": 24.2387
+      },
+      "counts": {
+        "answerable": 17,
+        "unanswerable": 4,
+        "total": 21
+      }
+    },
+    "dense": {
+      "recall_at_5": 0.9412,
+      "mrr_at_10": 0.7829,
+      "ndcg_at_10": 0.8368,
+      "latency_ms": {
+        "cold_ms": 378.26,
+        "warm_mean_ms": 317.96,
+        "warm_p50_ms": 315.95,
+        "warm_p95_ms": 353.65,
+        "mean": 321.51,
+        "p50": 315.95,
+        "p95": 378.26
+      },
+      "unanswerable": {
+        "count": 4,
+        "max_score_mean": 0.2748,
+        "max_score_max": 0.432
+      },
+      "counts": {
+        "answerable": 17,
+        "unanswerable": 4,
+        "total": 21
+      }
+    },
+    "hybrid": {
+      "recall_at_5": 1.0,
+      "mrr_at_10": 0.8971,
+      "ndcg_at_10": 0.9231,
+      "latency_ms": {
+        "cold_ms": 547.91,
+        "warm_mean_ms": 560.4,
+        "warm_p50_ms": 525.16,
+        "warm_p95_ms": 767.03,
+        "mean": 559.66,
+        "p50": 525.16,
+        "p95": 767.03
+      },
+      "unanswerable": {
+        "count": 4,
+        "max_score_mean": 0.0322,
+        "max_score_max": 0.0325
+      },
+      "counts": {
+        "answerable": 17,
+        "unanswerable": 4,
+        "total": 21
+      }
+    }
+  },
+  "held_out_targets_met": {
+    "recall_at_5_met": true,
+    "mrr_at_10_met": true,
+    "ndcg_at_10_met": true,
+    "latency_met": true,
+    "all_targets_met": true
+  },
+  "peak_tracemalloc_mb": 320.81,
+  "total_runtime_seconds": 139.7
+}
