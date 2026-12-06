@@ -1,0 +1,599 @@
+{
+  "benchmark_version": "3.1.0-real-corpus",
+  "run_id": "8f90ab12-fd83-47c9-92aa-708bb08d5b89",
+  "evaluation_type": "Real Multi-Paper Academic Corpus Retrieval Benchmark",
+  "evaluation_provenance": "repeated_execution_on_inspected_set",
+  "provenance_disclosure": "The 20-query held-out set (data/evaluation/real_corpus_fresh_held_out_fixtures.json) was previously inspected during task-25292 and task-25312; therefore this run is a repeated execution on an inspected set rather than a fresh untouched held-out claim. No labels, scoring rules, or targets were tuned after observing held-out results; only chunk_config metadata (200/40 tokens), frozen artifact persistence, and warm_query_ms latency workload binding were corrected.",
+  "date": "2026-11-26T10:59:25Z",
+  "code_baseline": {
+    "head_sha": "a2f4517c5c73799af2d409f3c5b2da0354b59ca8",
+    "dirty_diff_sha256": "88976198e050c1932c92dccdae9ee2b4a5bdae37ee7cd72b12accdab9a6e7317"
+  },
+  "hardware": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 142 Stepping 12, GenuineIntel",
+    "cpu_count_logical": 8,
+    "total_ram_gb": 15.82,
+    "python_version": "3.12.13"
+  },
+  "models": {
+    "dense": "sentence-transformers/all-MiniLM-L6-v2 (revision 1110a243fdf4706b3f48f1d95db1a4f5529b4d41)",
+    "sparse": "Okapi BM25 (k1=1.5, b=0.75)",
+    "fusion": "RRF (k=60)"
+  },
+  "split_summary": {
+    "total_queries": 34,
+    "calibration": 14,
+    "calibration_answerable": 11,
+    "calibration_unanswerable": 3,
+    "held_out": 20,
+    "held_out_answerable": 15,
+    "held_out_unanswerable": 5,
+    "exposed_held_out_re_evaluation": 21
+  },
+  "frozen_artifacts": {
+    "manifest_path": "data/candidate_corpus/manifest.json",
+    "labels_path": "docs/frozen_tier3_artifacts/frozen_labels.json",
+    "split_membership_path": "docs/frozen_tier3_artifacts/frozen_split_membership.json",
+    "config_path": "docs/frozen_tier3_artifacts/frozen_configuration.json",
+    "targets_path": "docs/frozen_tier3_artifacts/frozen_targets.json",
+    "manifest_sha256": "e27f7890c4733ffe67e3c9456e0f5940f6c1617f447fd68328127699118c5c09",
+    "labels_sha256": "77621234586b576f9913f169f3a2b4d9fda3514babe40a7159d3dd255b93c440",
+    "split_membership_sha256": "f36fa9403a6dca41afa44a45c5b2da5c26590babe4549639e31a4c84c03eaa88",
+    "config_sha256": "0882fb385b537f480ea0155285e9c06af59b0a5f0b6b5be378ce1d70841fa9e8",
+    "targets_sha256": "8c825d68c89fcee931412dd1d8109ddb3f0b69ed4202befdcec02f61feb0cade",
+    "calibration_query_ids": [
+      "RQ01",
+      "RQ02",
+      "RQ06",
+      "RQ07",
+      "RQ08",
+      "RQ14",
+      "RQ15",
+      "RQ16",
+      "RQ17",
+      "RQ22",
+      "RQ23",
+      "RQ29",
+      "RQ30",
+      "RQ31"
+    ],
+    "held_out_query_ids": [
+      "FH01",
+      "FH02",
+      "FH03",
+      "FH04",
+      "FH05",
+      "FH06",
+      "FH07",
+      "FH08",
+      "FH09",
+      "FH10",
+      "FH11",
+      "FH12",
+      "FH13",
+      "FH14",
+      "FH15",
+      "FH16",
+      "FH17",
+      "FH18",
+      "FH19",
+      "FH20"
+    ],
+    "exposed_held_out_query_ids": [
+      "RQ03",
+      "RQ04",
+      "RQ05",
+      "RQ09",
+      "RQ10",
+      "RQ11",
+      "RQ12",
+      "RQ13",
+      "RQ18",
+      "RQ19",
+      "RQ20",
+      "RQ21",
+      "RQ24",
+      "RQ25",
+      "RQ26",
+      "RQ27",
+      "RQ28",
+      "RQ32",
+      "RQ33",
+      "RQ34",
+      "RQ35"
+    ],
+    "chunk_config": {
+      "target_chunk_tokens": 200,
+      "target_overlap_tokens": 40,
+      "max_sequence_limit_tokens": 256,
+      "units": "tokens",
+      "tokenizer": "sentence-transformers/all-MiniLM-L6-v2",
+      "tokenizer_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+      "exclude_references": true
+    },
+    "retrieval_config": {
+      "dense_model": "sentence-transformers/all-MiniLM-L6-v2",
+      "model_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+      "dimension": 384,
+      "normalization": "l2",
+      "sparse_bm25_k1": 1.5,
+      "sparse_bm25_b": 0.75,
+      "fusion": "RRF",
+      "rrf_k": 60,
+      "top_k": 20
+    },
+    "index_version": 11,
+    "index_metadata": {
+      "version": 11,
+      "chunk_params": {
+        "model_name": "sentence-transformers/all-MiniLM-L6-v2",
+        "model_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+        "dimension": 384,
+        "normalization": "l2",
+        "chunk_count": 544
+      }
+    },
+    "per_query_judgments_path": "docs/real_corpus_per_query_judgments.json"
+  },
+  "documents": [
+    {
+      "id": "sugita_2025_open_access",
+      "filename": "c05115be-9c82-49b0-bdc7-525e7357e0f9.pdf",
+      "title": "The current state of open access",
+      "author": "Shigeki SUGITA (Kyoto University Library)",
+      "source": "arXiv:2511.13754v1",
+      "declared_document_type": "real_research_paper",
+      "review_status": "reviewed",
+      "review_hash": "a29a32a9a930b52037516bd4b5708a569b0e206c72bbb7973b0f79ace7e21b91",
+      "sha256": "a29a32a9a930b52037516bd4b5708a569b0e206c72bbb7973b0f79ace7e21b91",
+      "status": "ready",
+      "published_run_id": "9521a9be-5edf-4580-b8f5-16cd9d6040c5",
+      "chunk_count": 13,
+      "is_generated_fixture": false
+    },
+    {
+      "id": "cohan_2019_structural_scaffolds",
+      "filename": "cohan_2019_structural_scaffolds.pdf",
+      "title": "Structural Scaffolds for Citation Intent Classification in Scientific Publications",
+      "author": "Arman Cohan, Waleed Ammar, Madeleine van Zuylen, Field Cady",
+      "source": "ACL Anthology N19-1361",
+      "declared_document_type": "real_research_paper",
+      "review_status": "reviewed",
+      "review_hash": "01a4727c45f7418c0135124f4ebe61dc13e4bfebba616cef1a43cde1cf56c32f",
+      "sha256": "01a4727c45f7418c0135124f4ebe61dc13e4bfebba616cef1a43cde1cf56c32f",
+      "status": "ready",
+      "published_run_id": "7c3aec13-800a-415f-b4d6-f78cfbdd0f28",
+      "chunk_count": 76,
+      "is_generated_fixture": false
+    },
+    {
+      "id": "karpukhin_2020_dpr",
+      "filename": "karpukhin_2020_dpr.pdf",
+      "title": "Dense Passage Retrieval for Open-Domain Question Answering",
+      "author": "Vladimir Karpukhin et al.",
+      "source": "ACL Anthology 2020.emnlp-main.550",
+      "declared_document_type": "real_research_paper",
+      "review_status": "reviewed",
+      "review_hash": "2abfc7991519be2b8ce30215905516fdb593218b7bf59e50ece0d8a088a7c4d5",
+      "sha256": "2abfc7991519be2b8ce30215905516fdb593218b7bf59e50ece0d8a088a7c4d5",
+      "status": "ready",
+      "published_run_id": "032bd8da-3972-4136-b186-b4759106c83b",
+      "chunk_count": 91,
+      "is_generated_fixture": false
+    },
+    {
+      "id": "raffel_2020_t5",
+      "filename": "raffel_2020_t5.pdf",
+      "title": "Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer",
+      "author": "Colin Raffel et al.",
+      "source": "JMLR Volume 21, Issue 140",
+      "declared_document_type": "real_research_paper",
+      "review_status": "reviewed",
+      "review_hash": "66cf9f77e46691853703eb6982dea337a53361d509fb99be719b5410c5467e41",
+      "sha256": "66cf9f77e46691853703eb6982dea337a53361d509fb99be719b5410c5467e41",
+      "status": "ready",
+      "published_run_id": "2130b2fc-425d-437d-92dd-79bc79e9ea36",
+      "chunk_count": 362,
+      "is_generated_fixture": false
+    },
+    {
+      "id": "lee_2022_ten_tips",
+      "filename": "lee_2022_ten_tips.pdf",
+      "title": "Ten quick tips for deep learning in biology",
+      "author": "Benjamin D. Lee et al.",
+      "source": "PLoS Comput Biol 18(3): e1009803",
+      "declared_document_type": "real_research_paper",
+      "review_status": "reviewed",
+      "review_hash": "4f213ac79bfd0ef7f01431bae567a54c74ab9aa8d8f6ea62577517892d496380",
+      "sha256": "4f213ac79bfd0ef7f01431bae567a54c74ab9aa8d8f6ea62577517892d496380",
+      "status": "ready",
+      "published_run_id": "07e3e0b1-da7f-425f-9033-b3fa8f9926e8",
+      "chunk_count": 131,
+      "is_generated_fixture": false
+    }
+  ],
+  "negative_control": {
+    "filename": "scanned_unextractable_control.pdf",
+    "status": "failed",
+    "chunk_count": 0,
+    "rejection_verified": true,
+    "error_message": null
+  },
+  "controls_verification": {
+    "reference_exclusion": {
+      "passed": true,
+      "reference_chunks_count": 129,
+      "query": "Purpose and polarity of citation: Towards nlp-based bibliometrics",
+      "returned_by_mode": {
+        "sparse": 0,
+        "dense": 0,
+        "hybrid": 0
+      },
+      "returned_reference_chunks": 0
+    },
+    "selection_starvation": {
+      "passed": true,
+      "unscoped_competing_chunks_in_top20": 20,
+      "modes_tested": [
+        "sparse",
+        "dense",
+        "hybrid"
+      ],
+      "mode_results": {
+        "sparse": {
+          "returned_count": 10,
+          "only_selected_paper": true,
+          "gold_returned": true
+        },
+        "dense": {
+          "returned_count": 10,
+          "only_selected_paper": true,
+          "gold_returned": true
+        },
+        "hybrid": {
+          "returned_count": 10,
+          "only_selected_paper": true,
+          "gold_returned": true
+        }
+      },
+      "all_returned_gold": true
+    },
+    "stale_generation_isolation": {
+      "passed": true,
+      "disposable_paper_id": "c23218c4-0801-4480-984e-0e21320915a4",
+      "old_run_id": "0f486c34-8b19-4d51-8f08-9bc1c6a478c6",
+      "new_run_id": "a86ced8d-f96d-4a0c-8d6c-93790c9cebc1",
+      "old_index_version": 8,
+      "new_index_version": 10,
+      "reprocessed_stale_returned": 0,
+      "deleted_returned": 0
+    }
+  },
+  "calibration_results": {
+    "sparse": {
+      "recall_at_5": 0.9545,
+      "mrr_at_10": 0.8106,
+      "ndcg_at_10": 0.8569,
+      "latency_ms": {
+        "mean": 47.79,
+        "p50": 38.17,
+        "p95": 117.59
+      },
+      "unanswerable": {
+        "count": 3,
+        "max_score_mean": 11.0556,
+        "max_score_max": 12.5925
+      },
+      "counts": {
+        "answerable": 11,
+        "unanswerable": 3,
+        "total": 14
+      }
+    },
+    "dense": {
+      "recall_at_5": 0.4545,
+      "mrr_at_10": 0.3867,
+      "ndcg_at_10": 0.4228,
+      "latency_ms": {
+        "mean": 76.86,
+        "p50": 69.62,
+        "p95": 120.61
+      },
+      "unanswerable": {
+        "count": 3,
+        "max_score_mean": 0.3004,
+        "max_score_max": 0.3593
+      },
+      "counts": {
+        "answerable": 11,
+        "unanswerable": 3,
+        "total": 14
+      }
+    },
+    "hybrid": {
+      "recall_at_5": 0.5909,
+      "mrr_at_10": 0.5487,
+      "ndcg_at_10": 0.6555,
+      "latency_ms": {
+        "mean": 82.2,
+        "p50": 75.18,
+        "p95": 135.46
+      },
+      "unanswerable": {
+        "count": 3,
+        "max_score_mean": 0.0313,
+        "max_score_max": 0.0323
+      },
+      "counts": {
+        "answerable": 11,
+        "unanswerable": 3,
+        "total": 14
+      }
+    }
+  },
+  "calibrated_targets": {
+    "recall_at_5": 0.75,
+    "mrr_at_10": 0.6,
+    "ndcg_at_10": 0.65,
+    "max_mean_latency_ms": 750.0,
+    "latency_target": {
+      "governed_workload": "warm_query_ms",
+      "metric": "mean",
+      "max_ms": 750.0,
+      "timing_boundary": "in-process retrieve_passages() wall-clock per query",
+      "warmup_count": 5,
+      "sample_count": 30,
+      "aggregation": "arithmetic_mean"
+    }
+  },
+  "held_out_results": {
+    "sparse": {
+      "recall_at_5": 0.9,
+      "mrr_at_10": 0.8667,
+      "ndcg_at_10": 0.8526,
+      "latency_ms": {
+        "mean": 56.46,
+        "p50": 55.15,
+        "p95": 106.01
+      },
+      "unanswerable": {
+        "count": 5,
+        "max_score_mean": 15.3091,
+        "max_score_max": 22.9086
+      },
+      "counts": {
+        "answerable": 15,
+        "unanswerable": 5,
+        "total": 20
+      }
+    },
+    "dense": {
+      "recall_at_5": 0.9,
+      "mrr_at_10": 0.7444,
+      "ndcg_at_10": 0.7829,
+      "latency_ms": {
+        "mean": 99.53,
+        "p50": 70.12,
+        "p95": 382.85
+      },
+      "unanswerable": {
+        "count": 5,
+        "max_score_mean": 0.3102,
+        "max_score_max": 0.435
+      },
+      "counts": {
+        "answerable": 15,
+        "unanswerable": 5,
+        "total": 20
+      }
+    },
+    "hybrid": {
+      "recall_at_5": 0.9333,
+      "mrr_at_10": 0.8733,
+      "ndcg_at_10": 0.8808,
+      "latency_ms": {
+        "mean": 87.84,
+        "p50": 77.64,
+        "p95": 136.38
+      },
+      "unanswerable": {
+        "count": 5,
+        "max_score_mean": 0.0321,
+        "max_score_max": 0.0328
+      },
+      "counts": {
+        "answerable": 15,
+        "unanswerable": 5,
+        "total": 20
+      }
+    }
+  },
+  "exposed_held_out_results": {
+    "sparse": {
+      "recall_at_5": 0.8824,
+      "mrr_at_10": 0.8039,
+      "ndcg_at_10": 0.8167,
+      "latency_ms": {
+        "mean": 57.32,
+        "p50": 39.58,
+        "p95": 156.69
+      },
+      "unanswerable": {
+        "count": 4,
+        "max_score_mean": 14.4975,
+        "max_score_max": 24.2387
+      },
+      "counts": {
+        "answerable": 17,
+        "unanswerable": 4,
+        "total": 21
+      }
+    },
+    "dense": {
+      "recall_at_5": 0.5882,
+      "mrr_at_10": 0.4385,
+      "ndcg_at_10": 0.4914,
+      "latency_ms": {
+        "mean": 219.65,
+        "p50": 106.3,
+        "p95": 716.09
+      },
+      "unanswerable": {
+        "count": 4,
+        "max_score_mean": 0.2748,
+        "max_score_max": 0.432
+      },
+      "counts": {
+        "answerable": 17,
+        "unanswerable": 4,
+        "total": 21
+      }
+    },
+    "hybrid": {
+      "recall_at_5": 0.7941,
+      "mrr_at_10": 0.5436,
+      "ndcg_at_10": 0.6042,
+      "latency_ms": {
+        "mean": 479.5,
+        "p50": 521.49,
+        "p95": 762.42
+      },
+      "unanswerable": {
+        "count": 4,
+        "max_score_mean": 0.0322,
+        "max_score_max": 0.0325
+      },
+      "counts": {
+        "answerable": 17,
+        "unanswerable": 4,
+        "total": 21
+      }
+    }
+  },
+  "held_out_targets_met": {
+    "recall_at_5_met": true,
+    "mrr_at_10_met": true,
+    "ndcg_at_10_met": true,
+    "governed_warm_latency_met": true,
+    "held_out_hybrid_mean_ms": 87.84,
+    "warm_query_mean_ms": 104.3,
+    "all_targets_met": true
+  },
+  "performance": {
+    "measurement_method": "Cold-start measured via 3 isolated child Python subprocesses loading index/model from disk; warm queries measured in-process after 5 discarded warm-up queries over 2 repeated rounds (30 samples); memory measured via Windows GetProcessMemoryInfo WorkingSetSize/PeakWorkingSetSize.",
+    "cold_start_ms": {
+      "sample_count": 3,
+      "samples_ms": [
+        27262.22,
+        27521.67,
+        29944.64
+      ],
+      "mean": 28242.84,
+      "p50": 27521.67,
+      "max": 29944.64
+    },
+    "warm_query_ms": {
+      "warmup_count": 5,
+      "sample_count": 30,
+      "mean": 104.3,
+      "p50": 93.99,
+      "p95": 166.74
+    },
+    "warm_component_breakdown_ms": {
+      "integrity_ms": {
+        "mean": 2.93,
+        "p50": 3.0,
+        "p95": 3.63
+      },
+      "db_eligibility_ms": {
+        "mean": 36.41,
+        "p50": 30.85,
+        "p95": 72.65
+      },
+      "query_encoding_ms": {
+        "mean": 40.94,
+        "p50": 39.63,
+        "p95": 43.07
+      },
+      "faiss_load_and_reconstruct_ms": {
+        "mean": 4.41,
+        "p50": 2.97,
+        "p95": 13.51
+      },
+      "bm25_load_and_search_ms": {
+        "mean": 3.3,
+        "p50": 2.67,
+        "p95": 9.27
+      },
+      "fusion_and_response_ms": {
+        "mean": 7.22,
+        "p50": 7.02,
+        "p95": 9.96
+      },
+      "total_ms": {
+        "mean": 99.55,
+        "p50": 89.71,
+        "p95": 157.97
+      }
+    },
+    "memory_rss_mb": {
+      "parent_rss_mb": 648.96,
+      "parent_peak_working_set_mb": 977.77,
+      "cold_child_peak_working_set_mb": 589.73,
+      "peak_working_set_mb": 977.77
+    },
+    "python_heap_tracemalloc_diagnostic_mb": 335.63
+  },
+  "run_history": [
+    {
+      "run_id": "task-25292",
+      "timestamp": "2026-11-26T09:34:20Z",
+      "head_sha": "a2f4517c5c73799af2d409f3c5b2da0354b59ca8",
+      "reason": "First execution of 20-query held-out set under source-label scoring.",
+      "held_out_hybrid": {
+        "recall_at_5": 0.9333,
+        "mrr_at_10": 0.8733,
+        "ndcg_at_10": 0.8808,
+        "mean_ms": 519.9
+      },
+      "notes": "RSS measurement returned 0.0 MB due to 64-bit ctypes HANDLE truncation; rejected by fail-closed gate."
+    },
+    {
+      "run_id": "task-25312",
+      "timestamp": "2026-11-26T09:41:40Z",
+      "head_sha": "a2f4517c5c73799af2d409f3c5b2da0354b59ca8",
+      "reason": "Re-run after fixing 64-bit Windows ctypes HANDLE restype in _get_process_memory_mb().",
+      "held_out_hybrid": {
+        "recall_at_5": 0.9333,
+        "mrr_at_10": 0.8733,
+        "ndcg_at_10": 0.8808,
+        "mean_ms": 519.9
+      },
+      "warm_query_mean_ms": 758.72,
+      "notes": "No label/target/scoring changes; warm_query_ms.mean (758.72 ms) exceeded 750 ms; chunk_config still hardcoded 450/75."
+    },
+    {
+      "run_id": "8f90ab12-fd83-47c9-92aa-708bb08d5b89",
+      "timestamp": "2026-11-26T10:59:25Z",
+      "head_sha": "a2f4517c5c73799af2d409f3c5b2da0354b59ca8",
+      "dirty_diff_sha256": "88976198e050c1932c92dccdae9ee2b4a5bdae37ee7cd72b12accdab9a6e7317",
+      "artifact_hashes": {
+        "manifest_sha256": "e27f7890c4733ffe67e3c9456e0f5940f6c1617f447fd68328127699118c5c09",
+        "labels_sha256": "77621234586b576f9913f169f3a2b4d9fda3514babe40a7159d3dd255b93c440",
+        "split_membership_sha256": "f36fa9403a6dca41afa44a45c5b2da5c26590babe4549639e31a4c84c03eaa88",
+        "config_sha256": "0882fb385b537f480ea0155285e9c06af59b0a5f0b6b5be378ce1d70841fa9e8",
+        "targets_sha256": "8c825d68c89fcee931412dd1d8109ddb3f0b69ed4202befdcec02f61feb0cade"
+      },
+      "reason": "Derived actual chunk_config (200/40 tokens), persisted frozen artifact files, and bound latency target to warm_query_ms.mean.",
+      "held_out_hybrid": {
+        "recall_at_5": 0.9333,
+        "mrr_at_10": 0.8733,
+        "ndcg_at_10": 0.8808,
+        "mean_ms": 87.84
+      },
+      "warm_query_mean_ms": 104.3
+    }
+  ],
+  "total_runtime_seconds": 285.83
+}
