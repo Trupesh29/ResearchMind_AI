@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Compass,
   BookOpen,
@@ -10,7 +10,6 @@ import {
   Sparkles,
   GitCompare,
   Beaker,
-  ChevronRight,
   Loader2,
 } from "lucide-react";
 import { Button } from "../components/ui/Button";
@@ -40,6 +39,10 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
   const [selectedPaperBId, setSelectedPaperBId] = useState<string>("");
   const [selectedStyle, setSelectedStyle] = useState<SummaryStyle>("simple");
   const [loading, setLoading] = useState<boolean>(false);
+  const [discoveryLoading, setDiscoveryLoading] = useState<boolean>(true);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  const [discoveryWarning, setDiscoveryWarning] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [summaryData, setSummaryData] = useState<PaperSummaryResponse | null>(null);
   const [sectionsData, setSectionsData] = useState<PaperSectionsResponse | null>(null);
   const [comparisonData, setComparisonData] = useState<ComparisonMatrixResponse | null>(null);
@@ -47,77 +50,199 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
   const [exportingReport, setExportingReport] = useState<boolean>(false);
   const [exportSuccess, setExportSuccess] = useState<string | null>(null);
   const [activeCitation, setActiveCitation] = useState<SummaryCitation | null>(null);
+  const pairGenerationRef = useRef(0);
 
   // Load available papers
   useEffect(() => {
     let cancelled = false;
-    api.listPapers(null, 50).then((res) => {
-      if (!cancelled && res.items.length > 0) {
-        setPapers(res.items);
-        setSelectedPaperId(res.items[0].id);
-        if (res.items.length > 1) {
-          setSelectedPaperBId(res.items[1].id);
+    const loadAllPapers = async () => {
+      const failures: string[] = [];
+      const hasUsablePapers = false;
+      try {
+        const storedWsId = localStorage.getItem("researchmind_selected_workspace_id");
+        let wsList: { id: string; name: string }[] = [];
+        try {
+          wsList = await api.listAllWorkspaces();
+        } catch (error) {
+          failures.push(
+            `Workspace discovery failed: ${error instanceof Error ? error.message : "unknown error"}`,
+          );
+        }
+        if (cancelled) return;
+        if (wsList && wsList.length > 0) {
+          const sortedWs = [...wsList].sort((a, b) => {
+            if (storedWsId) {
+              if (a.id === storedWsId) return -1;
+              if (b.id === storedWsId) return 1;
+            }
+            return 0;
+          });
+          const allPapers: PaperItem[] = [];
+          for (const ws of sortedWs) {
+            try {
+              const res = await api.listPapers(ws.id, { limit: 50 });
+              if (res?.items) allPapers.push(...res.items);
+            } catch (error) {
+              failures.push(
+                `Could not load papers from ${ws.name}: ${error instanceof Error ? error.message : "unknown error"}`,
+              );
+            }
+          }
+          if (cancelled) return;
+          if (allPapers.length > 0) {
+            setPapers(allPapers);
+            setSelectedPaperId(allPapers[0].id);
+            const sameWsPaperB = allPapers.slice(1).find((p) => p.workspace_id === allPapers[0].workspace_id);
+            setSelectedPaperBId(sameWsPaperB?.id || "");
+            if (failures.length > 0) {
+              setDiscoveryWarning(
+                `${failures.length} workspace source${failures.length === 1 ? "" : "s"} failed; papers from the remaining workspaces are available.`,
+              );
+            }
+            setDiscoveryLoading(false);
+            return;
+          }
+        }
+      } catch (error) {
+        failures.push(
+          `Paper discovery failed: ${error instanceof Error ? error.message : "unknown error"}`,
+        );
+      } finally {
+        if (!cancelled) {
+          if (failures.length > 0 && !hasUsablePapers) {
+            setDiscoveryError(
+              `Unable to discover papers. ${failures.join(" ")} Actions are unavailable until papers can be loaded.`,
+            );
+          }
+          setDiscoveryLoading(false);
         }
       }
-    }).catch(() => {});
-    return () => { cancelled = true; };
+    };
+
+    loadAllPapers();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
+  const handlePaperAChange = (paperId: string) => {
+    pairGenerationRef.current++;
+    setSelectedPaperId(paperId);
+    setLoading(false);
+    setExportingReport(false);
+    setActionError(null);
+    const paperA = papers.find((paper) => paper.id === paperId);
+    const paperB = papers.find(
+      (paper) => paper.id === selectedPaperBId && paper.workspace_id === paperA?.workspace_id,
+    );
+    if (!paperB || paperB.id === paperId) {
+      const replacement = papers.find(
+        (paper) => paper.id !== paperId && paper.workspace_id === paperA?.workspace_id,
+      );
+      setSelectedPaperBId(replacement?.id || "");
+    }
+    setComparisonData(null);
+    setSummaryData(null);
+    setSectionsData(null);
+    setExperimentsData(null);
+    setActiveCitation(null);
+  };
+
+  const handlePaperBChange = (paperId: string) => {
+    pairGenerationRef.current++;
+    setSelectedPaperBId(paperId);
+    setLoading(false);
+    setExportingReport(false);
+    setActionError(null);
+    setComparisonData(null);
+  };
+
   const handleFetchSummaryAndSections = async () => {
-    if (!selectedPaperId) return;
+    if (discoveryLoading || discoveryError || !selectedPaperId) return;
+    const requestGeneration = pairGenerationRef.current;
+    const requestPaperId = selectedPaperId;
     setLoading(true);
+    setActionError(null);
     try {
       const [sumRes, secRes] = await Promise.all([
-        intelligenceApi.getSummary(selectedPaperId, selectedStyle),
-        intelligenceApi.getSections(selectedPaperId),
+        intelligenceApi.getSummary(requestPaperId, selectedStyle),
+        intelligenceApi.getSections(requestPaperId),
       ]);
+      if (pairGenerationRef.current !== requestGeneration) return;
       setSummaryData(sumRes);
       setSectionsData(secRes);
     } catch (e) {
+      if (pairGenerationRef.current !== requestGeneration) return;
       console.error(e);
+      setActionError("Could not load the selected paper summary and sections.");
     } finally {
-      setLoading(false);
+      if (pairGenerationRef.current === requestGeneration) setLoading(false);
     }
   };
 
   const handleFetchComparison = async () => {
-    if (!selectedPaperId || !selectedPaperBId) return;
+    if (discoveryLoading || discoveryError || !selectedPaperId || !selectedPaperBId) return;
+    const activePaper = papers.find((p) => p.id === selectedPaperId);
+    const paperB = papers.find((p) => p.id === selectedPaperBId);
+    if (!activePaper || !paperB || activePaper.workspace_id !== paperB.workspace_id) {
+      setActionError("Choose Paper A and Paper B from the same workspace.");
+      return;
+    }
+    const requestGeneration = pairGenerationRef.current;
+    const requestPaperAId = selectedPaperId;
+    const requestPaperBId = selectedPaperBId;
     setLoading(true);
+    setActionError(null);
     try {
-      const activePaper = papers.find((p) => p.id === selectedPaperId);
-      const wsId = activePaper?.workspace_id || "default";
-      const compRes = await intelligenceApi.getComparison(wsId, selectedPaperId, selectedPaperBId);
+      const wsId = activePaper.workspace_id;
+      const compRes = await intelligenceApi.getComparison(wsId, requestPaperAId, requestPaperBId);
+      if (pairGenerationRef.current !== requestGeneration) return;
       setComparisonData(compRes);
     } catch (e) {
+      if (pairGenerationRef.current !== requestGeneration) return;
       console.error(e);
+      setActionError("Could not compare the selected papers.");
     } finally {
-      setLoading(false);
+      if (pairGenerationRef.current === requestGeneration) setLoading(false);
     }
   };
 
   const handleFetchExperiments = async () => {
-    if (!selectedPaperId) return;
+    if (discoveryLoading || discoveryError || !selectedPaperId) return;
+    const requestGeneration = pairGenerationRef.current;
+    const requestPaperId = selectedPaperId;
     setLoading(true);
+    setActionError(null);
     try {
-      const expRes = await intelligenceApi.extractExperiments(selectedPaperId);
+      const expRes = await intelligenceApi.extractExperiments(requestPaperId);
+      if (pairGenerationRef.current !== requestGeneration) return;
       setExperimentsData(expRes);
     } catch (e) {
+      if (pairGenerationRef.current !== requestGeneration) return;
       console.error(e);
+      setActionError("Could not extract experiments from the selected paper.");
     } finally {
-      setLoading(false);
+      if (pairGenerationRef.current === requestGeneration) setLoading(false);
     }
   };
 
   const handleExportDocx = async () => {
-    if (!selectedPaperId) return;
+    if (discoveryLoading || discoveryError || !selectedPaperId) return;
+    const requestGeneration = pairGenerationRef.current;
+    const requestPaperId = selectedPaperId;
+    const requestPaperBId = selectedPaperBId;
     setExportingReport(true);
     setExportSuccess(null);
+    setActionError(null);
     try {
-      const activePaper = papers.find((p) => p.id === selectedPaperId);
-      const wsId = activePaper?.workspace_id || "default";
-      const pids = [selectedPaperId];
-      if (selectedPaperBId && selectedPaperBId !== selectedPaperId) {
-        pids.push(selectedPaperBId);
+      const activePaper = papers.find((p) => p.id === requestPaperId);
+      const wsId = activePaper?.workspace_id || localStorage.getItem("researchmind_selected_workspace_id") || "default";
+      const pids = [requestPaperId];
+      if (requestPaperBId && requestPaperBId !== requestPaperId) {
+        const paperB = papers.find((p) => p.id === requestPaperBId);
+        if (paperB && paperB.workspace_id === wsId) {
+          pids.push(requestPaperBId);
+        }
       }
       const rep = await intelligenceApi.generateReport({
         workspace_id: wsId,
@@ -127,14 +252,23 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
         include_comparison: pids.length >= 2,
         include_experiments: true,
       });
+      if (pairGenerationRef.current !== requestGeneration) return;
       setExportSuccess(`Report ready (${Math.round((rep.file_size_bytes || 0) / 1024)} KB)`);
       window.open(intelligenceApi.getReportDownloadUrl(rep.report_id), "_blank");
     } catch (e) {
+      if (pairGenerationRef.current !== requestGeneration) return;
       console.error(e);
+      setActionError("Could not generate the research report.");
     } finally {
-      setExportingReport(false);
+      if (pairGenerationRef.current === requestGeneration) setExportingReport(false);
     }
   };
+
+  const selectedPaperA = papers.find((paper) => paper.id === selectedPaperId);
+  const comparisonCandidates = papers.filter(
+    (paper) => paper.id !== selectedPaperId && paper.workspace_id === selectedPaperA?.workspace_id,
+  );
+  const hasValidComparisonPair = comparisonCandidates.some((paper) => paper.id === selectedPaperBId);
 
   return (
     <div
@@ -198,15 +332,41 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
             <span>Paper Library</span>
           </Button>
           <Button
-            variant="primary"
+            variant="blue"
             onClick={handleExportDocx}
-            disabled={exportingReport || papers.length === 0}
+            disabled={discoveryLoading || Boolean(discoveryError) || exportingReport || !selectedPaperId}
           >
             {exportingReport ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
             <span>Export Report (.docx)</span>
           </Button>
         </div>
       </div>
+
+      {discoveryLoading && (
+        <div role="status" style={{ color: "var(--text-secondary)", fontSize: "13px" }}>
+          <Loader2 size={14} className="animate-spin" /> Discovering papers across workspaces...
+        </div>
+      )}
+      {!discoveryLoading && !discoveryError && papers.length === 0 && (
+        <div role="status" style={{ color: "var(--text-secondary)", fontSize: "13px" }}>
+          No papers were found. Add or process papers in the Paper Library to enable research actions.
+        </div>
+      )}
+      {discoveryWarning && (
+        <div role="status" style={{ color: "var(--text-secondary)", fontSize: "13px" }}>
+          <AlertCircle size={14} /> {discoveryWarning}
+        </div>
+      )}
+      {discoveryError && (
+        <div role="alert" style={{ color: "var(--red-text, #b42318)", fontSize: "13px" }}>
+          <AlertCircle size={14} /> {discoveryError}
+        </div>
+      )}
+      {actionError && (
+        <div role="alert" style={{ color: "var(--red-text, #b42318)", fontSize: "13px" }}>
+          <AlertCircle size={14} /> {actionError}
+        </div>
+      )}
 
       {exportSuccess && (
         <div
@@ -237,7 +397,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
         }}
       >
         <Button
-          variant={activeTab === "overview" ? "primary" : "ghost"}
+          variant={activeTab === "overview" ? "blue" : "ghost"}
           size="sm"
           onClick={() => setActiveTab("overview")}
         >
@@ -245,7 +405,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
           <span>Overview</span>
         </Button>
         <Button
-          variant={activeTab === "summaries" ? "primary" : "ghost"}
+          variant={activeTab === "summaries" ? "blue" : "ghost"}
           size="sm"
           onClick={() => {
             setActiveTab("summaries");
@@ -256,7 +416,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
           <span>Multi-Style Summaries</span>
         </Button>
         <Button
-          variant={activeTab === "comparison" ? "primary" : "ghost"}
+          variant={activeTab === "comparison" ? "blue" : "ghost"}
           size="sm"
           onClick={() => {
             setActiveTab("comparison");
@@ -267,7 +427,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
           <span>Compare Literature</span>
         </Button>
         <Button
-          variant={activeTab === "experiments" ? "primary" : "ghost"}
+          variant={activeTab === "experiments" ? "blue" : "ghost"}
           size="sm"
           onClick={() => {
             setActiveTab("experiments");
@@ -504,7 +664,8 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                     color: "var(--text-primary)",
                   }}
                   value={selectedPaperId}
-                  onChange={(e) => setSelectedPaperId(e.target.value)}
+                  disabled={discoveryLoading || Boolean(discoveryError) || papers.length === 0}
+                  onChange={(e) => handlePaperAChange(e.target.value)}
                 >
                   {papers.map((p) => (
                     <option key={p.id} value={p.id}>{p.title}</option>
@@ -520,7 +681,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                   {(["simple", "technical", "methodology", "results"] as SummaryStyle[]).map((st) => (
                     <Button
                       key={st}
-                      variant={selectedStyle === st ? "primary" : "soft"}
+                      variant={selectedStyle === st ? "blue" : "soft"}
                       size="sm"
                       onClick={() => setSelectedStyle(st)}
                     >
@@ -531,7 +692,11 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
               </div>
 
               <div style={{ alignSelf: "flex-end" }}>
-                <Button variant="ink" onClick={handleFetchSummaryAndSections} disabled={loading}>
+                <Button
+                  variant="ink"
+                  onClick={handleFetchSummaryAndSections}
+                  disabled={discoveryLoading || Boolean(discoveryError) || loading || !selectedPaperId}
+                >
                   {loading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
                   <span>Generate Summary</span>
                 </Button>
@@ -654,7 +819,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                             <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>
                               {sec.section_title}
                             </span>
-                            <Badge variant={sec.quality_status === "complete" ? "neutral" : "soft"}>
+                            <Badge variant={sec.quality_status === "complete" ? "neutral" : "info"}>
                               {sec.chunk_count} chunks
                             </Badge>
                           </div>
@@ -691,7 +856,8 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                     color: "var(--text-primary)",
                   }}
                   value={selectedPaperId}
-                  onChange={(e) => setSelectedPaperId(e.target.value)}
+                  disabled={discoveryLoading || Boolean(discoveryError) || papers.length === 0}
+                  onChange={(e) => handlePaperAChange(e.target.value)}
                 >
                   {papers.map((p) => (
                     <option key={p.id} value={p.id}>{p.title}</option>
@@ -713,16 +879,33 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                     color: "var(--text-primary)",
                   }}
                   value={selectedPaperBId}
-                  onChange={(e) => setSelectedPaperBId(e.target.value)}
+                  disabled={discoveryLoading || Boolean(discoveryError) || comparisonCandidates.length === 0}
+                  onChange={(e) => handlePaperBChange(e.target.value)}
                 >
-                  {papers.map((p) => (
+                  <option value="">Select a paper from the same workspace</option>
+                  {comparisonCandidates.map((p) => (
                     <option key={p.id} value={p.id}>{p.title}</option>
                   ))}
                 </select>
+                {comparisonCandidates.length === 0 && (
+                  <p style={{ fontSize: "11px", color: "var(--text-secondary)", margin: "4px 0 0 0" }}>
+                    No second paper is available in Paper A&apos;s workspace.
+                  </p>
+                )}
               </div>
 
               <div style={{ alignSelf: "flex-end" }}>
-                <Button variant="ink" onClick={handleFetchComparison} disabled={loading || !selectedPaperId || !selectedPaperBId}>
+                <Button
+                  variant="ink"
+                  onClick={handleFetchComparison}
+                  disabled={
+                    discoveryLoading ||
+                    Boolean(discoveryError) ||
+                    loading ||
+                    !selectedPaperId ||
+                    !hasValidComparisonPair
+                  }
+                >
                   {loading ? <Loader2 size={14} className="animate-spin" /> : <GitCompare size={14} />}
                   <span>Generate Comparison</span>
                 </Button>
@@ -775,7 +958,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                           ))}
                         </td>
                         <td style={{ padding: "10px", verticalAlign: "top" }}>
-                          <Badge variant={dim.comparable_status === "comparable" ? "neutral" : "soft"}>
+                          <Badge variant={dim.comparable_status === "comparable" ? "neutral" : "info"}>
                             {dim.comparable_status.replace("_", " ")}
                           </Badge>
                           <p style={{ fontSize: "11px", color: "var(--text-secondary)", margin: "4px 0 0 0" }}>
@@ -811,7 +994,8 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                     color: "var(--text-primary)",
                   }}
                   value={selectedPaperId}
-                  onChange={(e) => setSelectedPaperId(e.target.value)}
+                  disabled={discoveryLoading || Boolean(discoveryError) || papers.length === 0}
+                  onChange={(e) => handlePaperAChange(e.target.value)}
                 >
                   {papers.map((p) => (
                     <option key={p.id} value={p.id}>{p.title}</option>
@@ -820,7 +1004,11 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
               </div>
 
               <div style={{ alignSelf: "flex-end" }}>
-                <Button variant="ink" onClick={handleFetchExperiments} disabled={loading}>
+                <Button
+                  variant="ink"
+                  onClick={handleFetchExperiments}
+                  disabled={discoveryLoading || Boolean(discoveryError) || loading || !selectedPaperId}
+                >
                   {loading ? <Loader2 size={14} className="animate-spin" /> : <Beaker size={14} />}
                   <span>Extract Experiments</span>
                 </Button>
@@ -834,7 +1022,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                 <h3 style={{ fontSize: "16px", fontWeight: 600, margin: 0 }}>
                   Experimental Protocols & Measured Results
                 </h3>
-                <Badge variant={experimentsData.status === "experiments_extracted" ? "neutral" : "soft"}>
+                <Badge variant={experimentsData.status === "experiments_extracted" ? "neutral" : "info"}>
                   {experimentsData.status.replace("_", " ")}
                 </Badge>
               </div>
@@ -851,7 +1039,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                         <span style={{ fontSize: "13px", fontWeight: 700, color: "var(--text-primary)" }}>
                           {exp.task}
                         </span>
-                        <Badge variant="soft">{exp.method}</Badge>
+                        <Badge variant="info">{exp.method}</Badge>
                       </div>
 
                       <div style={{ fontSize: "12px", color: "var(--text-secondary)", marginBottom: "8px" }}>
