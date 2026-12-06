@@ -16,14 +16,50 @@ from __future__ import annotations
 import dataclasses
 import logging
 import re
+import threading
 from typing import Any
 
-from transformers import AutoTokenizer
-
 from backend.app.core.config import settings
+from backend.app.services.model_assets import (
+    build_missing_assets_error,
+    configure_hf_offline_env,
+    resolve_model_asset_mode,
+)
 from backend.app.services.sectioning_service import SectionResult
 
 logger = logging.getLogger(__name__)
+
+
+class _AutoTokenizerProxyMeta(type):
+    """Metaclass allowing lazy fallback and patchability for AutoTokenizer class attributes."""
+
+    def __getattr__(cls, name: str) -> Any:
+        try:
+            from transformers import AutoTokenizer as _AT
+        except ImportError as exc:
+            raise RuntimeError(
+                f"transformers is required for tokenizer operations ({name}). "
+                "Install with: uv pip install -r backend/requirements-ml.txt"
+            ) from exc
+        return getattr(_AT, name)
+
+
+class _AutoTokenizerProxy(metaclass=_AutoTokenizerProxyMeta):
+    """Proxy for transformers.AutoTokenizer providing actionable error messages and mock patchability."""
+
+    @staticmethod
+    def from_pretrained(*args: Any, **kwargs: Any) -> Any:
+        try:
+            from transformers import AutoTokenizer as _AT
+        except ImportError as exc:
+            raise RuntimeError(
+                "transformers is required for tokenizer operations. "
+                "Install with: uv pip install -r backend/requirements-ml.txt"
+            ) from exc
+        return _AT.from_pretrained(*args, **kwargs)
+
+
+AutoTokenizer = _AutoTokenizerProxy
 
 # Pinned tokenizer metadata and model limit
 TOKENIZER_MODEL_NAME: str = "sentence-transformers/all-MiniLM-L6-v2"
@@ -36,61 +72,71 @@ MODEL_MAX_SEQUENCE_LIMIT: int = 256
 TARGET_CHUNK_TOKENS: int = 200
 TARGET_OVERLAP_TOKENS: int = 40  # 20% of 200
 
-# Global cached tokenizer singleton
-_tokenizer_instance: AutoTokenizer | None = None
+# Global cached tokenizer singleton and lock for thread safety
+_tokenizer_lock: threading.Lock = threading.Lock()
+_tokenizer_instance: Any | None = None
 
 
-def get_tokenizer() -> AutoTokenizer:
+def get_tokenizer() -> Any:
     """Retrieve or initialize the cached MiniLM AutoTokenizer instance.
 
+    Thread-safe initialization with double-checked locking.
     Raises RuntimeError with actionable message if tokenizer assets cannot be loaded.
     Never silently falls back to an unpinned revision or invalid sequence length.
     """
     global _tokenizer_instance
     if _tokenizer_instance is None:
-        model_name = getattr(settings, "EMBEDDING_MODEL_NAME", TOKENIZER_MODEL_NAME) or TOKENIZER_MODEL_NAME
-        revision = getattr(settings, "EMBEDDING_MODEL_REVISION", TOKENIZER_REVISION) or TOKENIZER_REVISION
+        with _tokenizer_lock:
+            if _tokenizer_instance is None:
+                model_name = getattr(settings, "EMBEDDING_MODEL_NAME", TOKENIZER_MODEL_NAME) or TOKENIZER_MODEL_NAME
+                revision = getattr(settings, "EMBEDDING_MODEL_REVISION", TOKENIZER_REVISION) or TOKENIZER_REVISION
 
-        if model_name != TOKENIZER_MODEL_NAME:
-            raise ValueError(
-                f"Unsupported embedding model '{model_name}'. "
-                f"Phase 4 ingestion requires supported baseline '{TOKENIZER_MODEL_NAME}'."
-            )
-        if revision != TOKENIZER_REVISION:
-            raise ValueError(
-                f"Unsupported revision '{revision}' for model '{model_name}'. "
-                f"Expected pinned revision '{TOKENIZER_REVISION}'."
-            )
+                if model_name != TOKENIZER_MODEL_NAME:
+                    raise ValueError(
+                        f"Unsupported embedding model '{model_name}'. "
+                        f"Phase 4 ingestion requires supported baseline '{TOKENIZER_MODEL_NAME}'."
+                    )
+                if revision != TOKENIZER_REVISION:
+                    raise ValueError(
+                        f"Unsupported revision '{revision}' for model '{model_name}'. "
+                        f"Expected pinned revision '{TOKENIZER_REVISION}'."
+                    )
 
-        candidate: AutoTokenizer | None = None
-        try:
-            # First try loading locally with the pinned revision
-            candidate = AutoTokenizer.from_pretrained(
-                model_name,
-                revision=revision,
-                local_files_only=True,
-            )
-        except Exception:
-            try:
-                # If not present in local cache with pinned revision, load with revision
-                candidate = AutoTokenizer.from_pretrained(
-                    model_name,
-                    revision=revision,
-                    local_files_only=False,
-                )
-            except Exception as exc:
-                raise RuntimeError(
-                    f"Actionable Error: Could not load tokenizer '{model_name}' at pinned revision '{revision}'. "
-                    f"Ensure model assets for revision '{revision}' are cached or network access is available: {exc}"
-                ) from exc
+                asset_mode = resolve_model_asset_mode(settings)
+                configure_hf_offline_env(asset_mode)
 
-        # Verify model / tokenizer configuration and sequence limit
-        model_max = getattr(candidate, "model_max_length", None)
-        if model_max is not None and model_max < MODEL_MAX_SEQUENCE_LIMIT:
-            raise ValueError(
-                f"Configured tokenizer sequence limit {model_max} is less than required limit {MODEL_MAX_SEQUENCE_LIMIT}."
-            )
-        _tokenizer_instance = candidate
+                candidate: Any | None = None
+                try:
+                    # First try loading locally with the pinned revision (zero remote checks)
+                    candidate = AutoTokenizer.from_pretrained(
+                        model_name,
+                        revision=revision,
+                        local_files_only=True,
+                    )
+                except Exception as local_exc:
+                    if asset_mode != "online":
+                        raise build_missing_assets_error(
+                            "tokenizer", model_name, revision, asset_mode, local_exc
+                        ) from local_exc
+                    try:
+                        # Explicit online/preparation mode: download pinned revision only
+                        candidate = AutoTokenizer.from_pretrained(
+                            model_name,
+                            revision=revision,
+                            local_files_only=False,
+                        )
+                    except Exception as exc:
+                        raise build_missing_assets_error(
+                            "tokenizer", model_name, revision, asset_mode, exc
+                        ) from exc
+
+                # Verify model / tokenizer configuration and sequence limit
+                model_max = getattr(candidate, "model_max_length", None)
+                if model_max is not None and model_max < MODEL_MAX_SEQUENCE_LIMIT:
+                    raise ValueError(
+                        f"Configured tokenizer sequence limit {model_max} is less than required limit {MODEL_MAX_SEQUENCE_LIMIT}."
+                    )
+                _tokenizer_instance = candidate
     return _tokenizer_instance
 
 
