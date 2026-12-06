@@ -1,4 +1,5 @@
 from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -113,7 +114,7 @@ class ExperimentExtractResponse(BaseModel):
 
 class ReportGenerateRequest(BaseModel):
     workspace_id: str
-    title: str = "Research Intelligence Synthesis Report"
+    title: str | None = "Research Intelligence Synthesis Report"
     paper_ids: list[str]
     summary_style: SummaryStyle = "technical"
     include_comparison: bool = True
