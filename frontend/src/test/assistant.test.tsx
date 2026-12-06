@@ -204,4 +204,29 @@ describe("ResearchAssistantPage Split Workspace & Grounded Chat", () => {
       expect(screen.getByText(/Honest Abstention: Evidence is insufficient/i)).toBeInTheDocument();
     });
   });
+
+  it("loads ready papers when switching workspaces via #assistant-ws-select", async () => {
+    const ws2 = { ...mockWorkspace, id: "ws-test-2", name: "Biology Workspace", ready_count: 1 };
+    const ws2Paper = { ...mockPaper1, id: "paper-bio-1", workspace_id: "ws-test-2", title: "Bio Paper" };
+
+    vi.spyOn(client.api, "listAllWorkspaces").mockResolvedValue([mockWorkspace, ws2]);
+    vi.spyOn(client.api, "listPapers").mockImplementation(async (wsId: string) => ({
+      items: wsId === "ws-test-2" ? [ws2Paper] : [mockPaper1, mockPaper2],
+      next_cursor: null,
+      total_count: wsId === "ws-test-2" ? 1 : 2,
+    }));
+    vi.spyOn(client.assistantApi, "listConversations").mockResolvedValue([]);
+
+    render(<ResearchAssistantPage onNavigate={onNavigateMock} />);
+
+    const select = await waitFor(() => document.getElementById("assistant-ws-select") as HTMLSelectElement);
+    await waitFor(() => expect(select.options.length).toBe(2));
+
+    fireEvent.change(select, { target: { value: "ws-test-2" } });
+
+    await waitFor(() => {
+      expect(screen.getAllByText("Bio Paper").length).toBeGreaterThan(0);
+      expect(document.querySelectorAll("input[type='checkbox']").length).toBe(1);
+    });
+  });
 });
