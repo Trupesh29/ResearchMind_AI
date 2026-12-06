@@ -185,6 +185,7 @@ def test_migration_0011_upgrade_downgrade(p5_env):
 
     with engine.connect() as conn:
         from sqlalchemy import inspect
+
         insp = inspect(conn)
         tables = set(insp.get_table_names())
         assert "embedding_indexes" in tables
@@ -194,6 +195,7 @@ def test_migration_0011_upgrade_downgrade(p5_env):
     command.downgrade(alembic_cfg, "0010_repair_chunk_provenance")
     with engine.connect() as conn:
         from sqlalchemy import inspect
+
         insp = inspect(conn)
         tables = set(insp.get_table_names())
         assert "embedding_indexes" not in tables
@@ -203,6 +205,7 @@ def test_migration_0011_upgrade_downgrade(p5_env):
     command.upgrade(alembic_cfg, "head")
     with engine.connect() as conn:
         from sqlalchemy import inspect
+
         insp = inspect(conn)
         tables = set(insp.get_table_names())
         assert "embedding_indexes" in tables
@@ -1219,6 +1222,7 @@ def test_concurrent_competing_workers_publication_serialization(p5_env):
     def run_worker_1():
         try:
             with factory() as db1:
+
                 def pause_hook(stg, v):
                     worker_1_staging.append(stg)
                     worker_1_prepared.set()
@@ -1601,13 +1605,18 @@ def test_embedding_cache_negative_controls_extended(p5_env):
     # Scenario C: Reordered or missing chunk IDs
     assert load_generation_embeddings(paper_id, run_id, data_dir=data_dir, expected_chunk_ids=["c2", "c1"]) is None
     assert load_generation_embeddings(paper_id, run_id, data_dir=data_dir, expected_chunk_ids=["c1"]) is None
-    assert load_generation_embeddings(paper_id, run_id, data_dir=data_dir, expected_chunk_ids=["c1", "c2", "c3"]) is None
+    assert (
+        load_generation_embeddings(paper_id, run_id, data_dir=data_dir, expected_chunk_ids=["c1", "c2", "c3"]) is None
+    )
 
     # Scenario D: Changed chunk text with reused IDs
     tampered_texts = ["Completely altered text that does not match original", "Second altered chunk text"]
-    assert load_generation_embeddings(
-        paper_id, run_id, data_dir=data_dir, expected_chunk_ids=chunk_ids, expected_chunk_texts=tampered_texts
-    ) is None
+    assert (
+        load_generation_embeddings(
+            paper_id, run_id, data_dir=data_dir, expected_chunk_ids=chunk_ids, expected_chunk_texts=tampered_texts
+        )
+        is None
+    )
 
     # Scenario E: Vectors / metadata checksum mismatch
     with open(meta_path, "r", encoding="utf-8") as f:
@@ -1769,11 +1778,13 @@ def test_index_artifacts_negative_controls_extended(p5_env):
         with open(orig_manifest, "w", encoding="utf-8") as f:
             json.dump(m_data, f, indent=2)
         # Restore original manifest file with checksum
-        idx.index_checksums_json = json.dumps({
-            "faiss_sha256": compute_file_sha256(idx.faiss_path),
-            "bm25_sha256": compute_file_sha256(idx.bm25_path),
-            "manifest_sha256": compute_file_sha256(idx.manifest_path),
-        })
+        idx.index_checksums_json = json.dumps(
+            {
+                "faiss_sha256": compute_file_sha256(idx.faiss_path),
+                "bm25_sha256": compute_file_sha256(idx.bm25_path),
+                "manifest_sha256": compute_file_sha256(idx.manifest_path),
+            }
+        )
         db.commit()
         assert verify_index_artifacts_integrity(idx, db=db) is True
 
@@ -2145,6 +2156,7 @@ def test_publication_slot_negative_control_unsafe_release_reproduced(p5_env):
 def test_publication_slot_live_process_paused_heartbeat_not_stolen(p5_env):
     """RED test for P5-F8: Live process whose heartbeat paused beyond TTL MUST NOT be stolen."""
     import time
+
     ws_id = p5_env["workspace_id"]
     ws_dir = p5_env["test_dir"] / "indexes" / ws_id
     lock_dir = ws_dir / ".publication_slot"
@@ -2178,6 +2190,7 @@ def test_publication_slot_live_process_paused_heartbeat_not_stolen(p5_env):
 def test_publication_slot_dead_owner_expired_heartbeat_reclaimed(p5_env):
     """Verifies that a dead PID with expired heartbeat IS safely reclaimed."""
     import time
+
     ws_id = p5_env["workspace_id"]
     ws_dir = p5_env["test_dir"] / "indexes" / ws_id
     lock_dir = ws_dir / ".publication_slot"
@@ -2431,6 +2444,7 @@ def test_publication_lost_ownership_before_promotion_aborts(p5_env):
     db.refresh(paper)
     assert paper.status != "ready"
     db.close()
+
 
 def test_publication_lost_ownership_before_commit_aborts(p5_env):
     """RED test: A publisher that loses slot ownership before commit cannot publish."""
