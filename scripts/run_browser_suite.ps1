@@ -8,6 +8,7 @@ param(
     [switch]$RequirePhase2,
     [switch]$RequirePhase4,
     [switch]$RequirePhase5,
+    [switch]$RequireWeek6,
     [string]$BackendCommand = "",
     [string]$FrontendCommand = "",
     [string]$RunnerCommand = "",
@@ -15,7 +16,11 @@ param(
     [int]$FrontendPort = 5173,
     [int]$TimeoutSeconds = 15,
     [string]$ChromePath = "C:\Program Files\Google\Chrome\Application\chrome.exe",
-    [int]$SearchDelayMs = 0
+    [int]$SearchDelayMs = 0,
+    [ValidateSet("single-thread", "custom")]
+    [string]$CpuProfile = "single-thread",
+    [ValidateSet("cache_first", "offline", "online")]
+    [string]$ModelAssetMode = "offline"
 )
 
 $ErrorActionPreference = "Stop"
@@ -62,7 +67,7 @@ function Stop-OwnedProcessTree([int]$targetPid) {
     # 2. Defensive check for any lingering descendant processes if process still exists
     try {
         $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
-        if ($null -ne $proc) {
+        if ($null -ne $proc -and -not $proc.HasExited) {
             $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $targetPid" -OperationTimeoutSec 2 -ErrorAction SilentlyContinue
             if ($children) {
                 foreach ($child in $children) {
@@ -81,10 +86,39 @@ $prevBackendUrl = [Environment]::GetEnvironmentVariable("VITE_BACKEND_URL", "Pro
 $prevDataDir = [Environment]::GetEnvironmentVariable("DATA_DIR", "Process")
 $prevDatabaseUrl = [Environment]::GetEnvironmentVariable("DATABASE_URL", "Process")
 $prevDisposable = [Environment]::GetEnvironmentVariable("DISPOSABLE_TEST_ENV", "Process")
+$prevOpenBlas = [Environment]::GetEnvironmentVariable("OPENBLAS_NUM_THREADS", "Process")
+$prevOmp = [Environment]::GetEnvironmentVariable("OMP_NUM_THREADS", "Process")
+$prevAssetMode = [Environment]::GetEnvironmentVariable("MODEL_ASSET_MODE", "Process")
+$prevHfOffline = [Environment]::GetEnvironmentVariable("HF_HUB_OFFLINE", "Process")
+$prevTrOffline = [Environment]::GetEnvironmentVariable("TRANSFORMERS_OFFLINE", "Process")
+$runtimeEnvModified = $false
 $tempDataDir = $null
 $exitCode = 1
 
 try {
+    if ($RunnerCommand -and $RequireWeek6) {
+        throw "-RunnerCommand cannot establish Week 6 acceptance. Use the built-in browser runner when -RequireWeek6 is specified."
+    }
+
+    if ($CpuProfile -eq "single-thread") {
+        if (-not $env:OPENBLAS_NUM_THREADS) { $env:OPENBLAS_NUM_THREADS = "1" }
+        if (-not $env:OMP_NUM_THREADS) { $env:OMP_NUM_THREADS = "1" }
+        $runtimeEnvModified = $true
+    }
+    if ($PSBoundParameters.ContainsKey("ModelAssetMode") -or -not $env:MODEL_ASSET_MODE) {
+        $env:MODEL_ASSET_MODE = $ModelAssetMode
+        $runtimeEnvModified = $true
+    }
+    if ($env:MODEL_ASSET_MODE -eq "offline") {
+        if (-not $env:HF_HUB_OFFLINE) { $env:HF_HUB_OFFLINE = "1" }
+        if (-not $env:TRANSFORMERS_OFFLINE) { $env:TRANSFORMERS_OFFLINE = "1" }
+        $runtimeEnvModified = $true
+    }
+    if ($env:MODEL_ASSET_MODE -eq "online") {
+        [Environment]::SetEnvironmentVariable("HF_HUB_OFFLINE", $null, "Process")
+        [Environment]::SetEnvironmentVariable("TRANSFORMERS_OFFLINE", $null, "Process")
+        $runtimeEnvModified = $true
+    }
     if ($Attach) {
         Write-Host "Attach mode: verifying existing servers on ports $BackendPort and $FrontendPort..." -ForegroundColor Cyan
         if (-not (Test-PortListening $BackendPort)) {
@@ -93,7 +127,7 @@ try {
         if (-not (Test-PortListening $FrontendPort)) {
             throw "Attach mode failed: No process is listening on port $FrontendPort."
         }
-        if ($RequirePhase2 -or $RequirePhase4 -or $RequirePhase5) {
+        if ($RequirePhase2 -or $RequirePhase4 -or $RequirePhase5 -or $RequireWeek6) {
             try {
                 $publicConfig = Invoke-RestMethod -Uri "http://127.0.0.1:$BackendPort/api/config/public" -TimeoutSec 3 -ErrorAction Stop
                 if ($publicConfig.disposable_test_env -ne $true) {
@@ -128,6 +162,13 @@ try {
             }
         }
     } else {
+        if ($BackendPort -le 0 -or $BackendPort -gt 65535) {
+            throw "Invalid BackendPort ${BackendPort}: port must be between 1 and 65535."
+        }
+        if ($FrontendPort -le 0 -or $FrontendPort -gt 65535) {
+            throw "Invalid FrontendPort ${FrontendPort}: port must be between 1 and 65535."
+        }
+
         # Strict port protection: ensure ports are free before starting anything
         if (Test-PortListening $BackendPort) {
             throw "Port $BackendPort is already occupied by a pre-existing server. Aborting to avoid conflicts. Use -Attach to run against running servers."
@@ -239,6 +280,9 @@ try {
         if ($RequirePhase5 -or (-not $Attach)) {
             $p2Args += "--require-phase5"
         }
+        if ($RequireWeek6 -or (-not $Attach)) {
+            $p2Args += "--require-week6"
+        }
         if ($SearchDelayMs -gt 0) {
             $p2Args += "--search-delay-ms"
             $p2Args += $SearchDelayMs.ToString()
@@ -285,6 +329,13 @@ try {
         } else {
             [Environment]::SetEnvironmentVariable("DISPOSABLE_TEST_ENV", $null, "Process")
         }
+    }
+    if ($runtimeEnvModified) {
+        [Environment]::SetEnvironmentVariable("OPENBLAS_NUM_THREADS", $prevOpenBlas, "Process")
+        [Environment]::SetEnvironmentVariable("OMP_NUM_THREADS", $prevOmp, "Process")
+        [Environment]::SetEnvironmentVariable("MODEL_ASSET_MODE", $prevAssetMode, "Process")
+        [Environment]::SetEnvironmentVariable("HF_HUB_OFFLINE", $prevHfOffline, "Process")
+        [Environment]::SetEnvironmentVariable("TRANSFORMERS_OFFLINE", $prevTrOffline, "Process")
     }
 
     if ($tempDataDir -and (Test-Path -LiteralPath $tempDataDir)) {
