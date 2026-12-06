@@ -1,0 +1,15 @@
+{
+  "recall_at_5": 0.75,
+  "mrr_at_10": 0.6,
+  "ndcg_at_10": 0.65,
+  "max_mean_latency_ms": 750.0,
+  "latency_target": {
+    "governed_workload": "warm_query_ms",
+    "metric": "mean",
+    "max_ms": 750.0,
+    "timing_boundary": "in-process retrieve_passages() wall-clock per query",
+    "warmup_count": 5,
+    "sample_count": 30,
+    "aggregation": "arithmetic_mean"
+  }
+}
