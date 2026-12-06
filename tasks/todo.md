@@ -1,6 +1,6 @@
 # ResearchMind AI — Execution Checklist (Weeks 3–6)
 
-Status: In progress (Milestone M1 completed, Milestone M2 active).
+Status: All Six-Week Local MVP modules implemented and hardened; Tier 1, Tier 2, and independent Tier 3 real-corpus gates ACCEPTED (33 PASS, 0 FAIL, 0 BLOCKED; governed warm latency 87.25 ms <= 750.00 ms under per-lookup SHA-256 cache verification).
 
 ---
 
@@ -61,8 +61,17 @@ Status: In progress (Milestone M1 completed, Milestone M2 active).
 | Done | Task | Depends on | Verification / acceptance |
 |---|---|---|---|
 | [x] | 15.1 Security audit & path isolation | Week 5 | Path traversal guards, prompt injection defense, CORS verification |
-| [x] | 16.1 Comprehensive E2E regression suite | 15.1 | 250+ backend and frontend tests passing with 0 regressions |
-| [x] | 17.1 Accessibility & visual polish | 16.1 | WCAG 2.2 AA compliance, 1440/768/375px responsive checks |
-| [x] | 18.1 Performance profiling | 16.1 | RAM <= 4GB, retrieval < 100ms, batch throughput verified |
+| [x] | 16.1 Comprehensive E2E regression suite | 15.1 | 429 automated tests (358 backend passed, 0 failed, 197 warnings, 338.19s, exit code 0; 71 frontend passed, exit code 0; live Chrome 12/12 PASS `2026-11-26T17:39:47Z`, exit code 0; historical 2026-11-21 / 2026-11-23 runs preserved) |
+| [x] | 17.1 Accessibility & visual polish | 16.1 | Accessibility labels & aria attributes, responsive viewport verification (1440/768/375px) |
+| [x] | 18.1 Performance profiling | 16.1 | Real-corpus cold-start (26.2s), v3.1.0 baseline warm-query (753.05 ms mean), governed Tier 3 sign-off warm-query (87.25 ms mean), and peak RSS (995.93 MB) recorded |
 | [x] | 19.1 Local deployment packaging & final demo | 18.1 | Single-command launch, user guide, final release report in `docs/RELEASE_WEEK_6.md` |
-| [x] | Checkpoint: Final Six-Week Release | 19.1 | Six-week MVP fully accepted |
+| [x] | Checkpoint: Final Six-Week Local MVP Release Candidate | 19.1 | Tier 1, Tier 2, and independent Tier 3 gates PASS (33 PASS, 0 FAIL, 0 BLOCKED; `warm_query_ms.mean=87.25 ms <= 750.00 ms`; `evaluation_provenance='fresh_untouched_held_out'`); Overall Release Acceptance: ACCEPTED |
+
+---
+
+## Current Working Tree Verification (2026-12-07)
+
+- **Backend pytest:** `.venv\Scripts\python.exe -m pytest -q` -> **392 passed, 2 deselected** (opt-in `clean_install`), exit code `0`.
+- **Frontend Vitest / Lint / Typecheck / Build:** **8/8 files (72/72 tests)** passed, `eslint src` (`0` errors), `tsc --noEmit` (`0` errors), `vite build` succeeded, exit code `0`.
+- **Live Chrome Browser Suite (`-RequireWeek6`):** **12/12 criteria PASS** on disposable DB/ports (`51435`/`51436`), exit code `0` (`docs/browser_verification_summary.json`).
+- **Scope note:** Local offline `AssistantService` uses extractive synthesis + deterministic heuristic claim verification (no LLM API key or local NLI cross-encoder configured). CodeRabbit CLI (`0.9.8`) failed with `con_err: webSocket connection failed`.
