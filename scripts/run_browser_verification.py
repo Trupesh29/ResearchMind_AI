@@ -19,17 +19,85 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 import urllib.request
 import uuid
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+venv_site = PROJECT_ROOT / ".venv" / "Lib" / "site-packages"
+if venv_site.exists() and str(venv_site) not in sys.path:
+    sys.path.insert(0, str(venv_site))
+
+
+def _request_method_and_endpoint(url: str, method: str = "") -> tuple[str, str]:
+    """Return a stable (method, endpoint) tuple for narrow browser exemptions."""
+    parsed = urlparse(url)
+    return ((method or "").upper(), parsed.path or "/")
+
+
+def is_planned_request_cancellation(
+    method: str,
+    url: str,
+    planned_cancellations: set[tuple[str, str]],
+) -> bool:
+    return _request_method_and_endpoint(url, method) in planned_cancellations
+
+
+def is_expected_simulation_request(
+    method: str,
+    url: str,
+    allowed_endpoints: set[tuple[str, str]],
+) -> bool:
+    return _request_method_and_endpoint(url, method) in allowed_endpoints
+
+
+def is_expected_not_found_request(method: str, url: str) -> bool:
+    return _request_method_and_endpoint(url, method) == ("GET", "/non-existent-test-route")
+
+
+def is_expected_simulation_console_error(
+    message: str,
+    allowed_requests: set[tuple[str, str]],
+    location_url: str | None = None,
+) -> bool:
+    """Match simulated network errors only when their explicit URL is allow-listed."""
+    if not any(marker in message for marker in ("net::ERR_", "Failed to load resource")):
+        return False
+
+    urls = re.findall(r"https?://[^\s\"'<>]+", message)
+    if location_url:
+        urls.append(location_url)
+    for candidate in urls:
+        url = candidate.rstrip(".,);]")
+        path = urlparse(url).path or "/"
+        # Console messages do not expose the HTTP method; only permit an exact URL
+        # when its allow-list contains exactly one method for that endpoint.
+        allowed_methods = {method for method, endpoint in allowed_requests if endpoint == path}
+        if len(allowed_methods) == 1:
+            return True
+    return False
+
+
+def runner_runtime_profile() -> dict[str, str]:
+    """Report runtime settings from the runner process without importing app helpers."""
+    return {
+        key: os.environ.get(key, "")
+        for key in (
+            "OPENBLAS_NUM_THREADS",
+            "OMP_NUM_THREADS",
+            "MODEL_ASSET_MODE",
+            "HF_HUB_OFFLINE",
+            "TRANSFORMERS_OFFLINE",
+        )
+    }
 VENV_PYTHON = PROJECT_ROOT / ".venv" / "Scripts" / "python.exe"
 
 
@@ -40,15 +108,25 @@ def create_academic_pdf(target_path: Path) -> None:
 
         doc = pymupdf.open()
         p1 = doc.new_page(width=612, height=792)
+        p1.insert_text((50, 60), "Attention Is All You Need")
+        p1.insert_text((50, 100), "Abstract")
         p1.insert_text(
-            (50, 60),
-            "Attention Is All You Need\n\nAbstract\nWe propose the Transformer architecture based entirely on self-attention mechanisms, dispensing with recurrence and convolutions entirely.\n\n1. Introduction\nRecurrent neural networks have been firmly established as state of the art approaches in sequence modeling.",
+            (50, 130),
+            "We propose the Transformer architecture based entirely on self-attention mechanisms, dispensing with recurrence and convolutions entirely.",
+        )
+        p1.insert_text((50, 200), "1. Introduction")
+        p1.insert_text(
+            (50, 230),
+            "Recurrent neural networks have been firmly established as state of the art approaches in sequence modeling.",
         )
         p2 = doc.new_page(width=612, height=792)
+        p2.insert_text((50, 60), "2. Methodology")
         p2.insert_text(
-            (50, 60),
-            "2. Methodology\nThe Transformer model architecture follows an encoder-decoder structure using stacked self-attention and point-wise fully connected layers.\n\n3. References\n[1] Vaswani, A., et al. Attention is all you need. NeurIPS 2017.",
+            (50, 90),
+            "The Transformer model architecture follows an encoder-decoder structure using stacked self-attention and point-wise fully connected layers.",
         )
+        p2.insert_text((50, 160), "3. References")
+        p2.insert_text((50, 190), "[1] Vaswani, A., et al. Attention is all you need. NeurIPS 2017.")
         doc.save(str(target_path))
         doc.close()
     except ImportError:
@@ -57,9 +135,16 @@ def create_academic_pdf(target_path: Path) -> None:
             "import pymupdf; "
             "doc = pymupdf.open(); "
             "p1 = doc.new_page(width=612, height=792); "
-            "p1.insert_text((50, 60), 'Attention Is All You Need\\n\\nAbstract\\nWe propose the Transformer architecture based entirely on self-attention mechanisms.\\n\\n1. Introduction\\nRecurrent neural networks have been firmly established as state of the art.'); "
+            "p1.insert_text((50, 60), 'Attention Is All You Need'); "
+            "p1.insert_text((50, 100), 'Abstract'); "
+            "p1.insert_text((50, 130), 'We propose the Transformer architecture based entirely on self-attention mechanisms.'); "
+            "p1.insert_text((50, 200), '1. Introduction'); "
+            "p1.insert_text((50, 230), 'Recurrent neural networks have been firmly established as state of the art.'); "
             "p2 = doc.new_page(width=612, height=792); "
-            "p2.insert_text((50, 60), '2. Methodology\\nThe Transformer model architecture follows an encoder-decoder structure.\\n\\n3. References\\n[1] Vaswani, A., et al. Attention is all you need. NeurIPS 2017.'); "
+            "p2.insert_text((50, 60), '2. Methodology'); "
+            "p2.insert_text((50, 90), 'The Transformer model architecture follows an encoder-decoder structure.'); "
+            "p2.insert_text((50, 160), '3. References'); "
+            "p2.insert_text((50, 190), '[1] Vaswani, A., et al. Attention is all you need. NeurIPS 2017.'); "
             f"doc.save(r'{escaped_target}'); doc.close()"
         )
         subprocess.run([str(VENV_PYTHON), "-c", code], check=True, cwd=str(PROJECT_ROOT), env=os.environ)
@@ -178,14 +263,14 @@ def verify_disposable_database_ownership(base_url: str) -> str:
     return local_identity
 
 
-def drain_worker_engine(max_cycles: int = 15, base_url: str | None = None) -> int:
+def drain_worker_engine(max_cycles: int = 15, base_url: str | None = None, lease_timeout_seconds: int = 30) -> int:
     """Run disposable worker engine iterations to process queued document stages."""
     if base_url:
         verify_disposable_database_ownership(base_url)
     try:
         from worker.engine import WorkerEngine
 
-        worker = WorkerEngine()
+        worker = WorkerEngine(lease_timeout_seconds=lease_timeout_seconds)
         cycles = 0
         for _ in range(max_cycles):
             if not worker.run_once():
@@ -198,7 +283,7 @@ def drain_worker_engine(max_cycles: int = 15, base_url: str | None = None) -> in
 import time
 from worker.engine import WorkerEngine
 
-worker = WorkerEngine()
+worker = WorkerEngine(lease_timeout_seconds={lease_timeout_seconds})
 cycles = 0
 for _ in range({max_cycles}):
     if not worker.run_once():
@@ -371,7 +456,7 @@ with factory() as db:
         )
         for line in proc.stdout.splitlines():
             if line.startswith("INDEX_DETAILS:"):
-                return json.loads(line[len("INDEX_DETAILS:"):].strip())
+                return json.loads(line[len("INDEX_DETAILS:") :].strip())
         return {"verified": False}
     except Exception as err:
         print(f"[Phase 5 details error] {err}", file=sys.stderr)
@@ -517,11 +602,118 @@ def check_late_response_isolation(
     return all_passed, checks
 
 
+def check_workspace_delayed_retrieval_isolation(
+    container: Any,
+    expected_workspace_id: str,
+    active_select: Any,
+    submit_btn: Any,
+    expected_passage_text: str | None = None,
+    prohibited_passage_text: str | list[str] | None = None,
+    error_alert_locator: Any | None = None,
+) -> tuple[bool, dict[str, bool]]:
+    """Validates that delayed in-flight retrieval requests from Workspace A do not leak
+
+    into Workspace B after switching workspaces in the Evidence Retrieval UI.
+
+    Verifies:
+    1. Selected workspace matches expected_workspace_id.
+    2. Submit button is enabled and not stuck in a disabled/searching state.
+    3. Zero error alerts are rendered.
+    4. Expected passage text from Workspace B is present in the container.
+    5. Prohibited passage text from Workspace A is strictly absent from the container.
+    """
+    # 1. Selected workspace check
+    selected_id_matched = False
+    try:
+        val = active_select.input_value()
+        selected_id_matched = val == expected_workspace_id
+    except Exception:
+        try:
+            val = active_select.text_content() or ""
+            selected_id_matched = expected_workspace_id in val
+        except Exception:
+            selected_id_matched = False
+
+    # 2. Submit button enabled check
+    btn_enabled = False
+    try:
+        btn_enabled = submit_btn.is_enabled()
+    except Exception:
+        btn_enabled = False
+
+    # 3. No error alert check
+    no_error_alert = True
+    if error_alert_locator is not None:
+        try:
+            no_error_alert = error_alert_locator.count() == 0
+        except Exception:
+            no_error_alert = False
+
+    # 4. Expected passage content check
+    expected_content_verified = True
+    if expected_passage_text:
+        try:
+            expected_content_verified = container.get_by_text(expected_passage_text, exact=False).count() > 0
+        except Exception:
+            expected_content_verified = False
+
+    # 5. Prohibited passage content check (no cross-workspace leakage)
+    no_prohibited_content = True
+    if prohibited_passage_text:
+        prohibited_items = (
+            [prohibited_passage_text] if isinstance(prohibited_passage_text, str) else list(prohibited_passage_text)
+        )
+        for item in prohibited_items:
+            if not item:
+                continue
+            try:
+                if container.get_by_text(item, exact=False).count() > 0:
+                    no_prohibited_content = False
+                    break
+            except Exception:
+                no_prohibited_content = False
+                break
+
+    checks = {
+        "selected_workspace_matched": selected_id_matched,
+        "submit_button_enabled": btn_enabled,
+        "no_error_alert": no_error_alert,
+        "expected_content_verified": expected_content_verified,
+        "no_cross_workspace_passages": no_prohibited_content,
+    }
+    all_passed = all(checks.values())
+    return all_passed, checks
+
+
+REQUIRED_WEEK6_JOURNEYS: tuple[str, ...] = (
+    "workspace_creation_and_switching",
+    "upload_progress_to_ready",
+    "pdf_source_navigation",
+    "selected_paper_retrieval",
+    "assistant_answer_citations_abstention",
+    "explorer_summary_and_comparison",
+    "report_generation_and_download",
+    "model_lab_evaluations",
+    "refresh_and_history_persistence",
+)
+
+REQUIRED_WEEK6_RECOVERIES: tuple[str, ...] = (
+    "backend_offline_reconnection",
+    "workspace_switch_during_delayed_request",
+    "rapid_repeated_submissions",
+    "stale_view_recovery",
+    "worker_interruption_restart",
+    "refresh_during_processing",
+    "corrupt_missing_index_recovery",
+)
+
+
 def evaluate_acceptance(
     results: dict,
     require_phase2: bool = False,
     require_phase4: bool = False,
     require_phase5: bool = False,
+    require_week6: bool = False,
 ) -> tuple[bool, list[str], dict[str, bool]]:
     """
     Evaluates runner results against explicit acceptance criteria.
@@ -684,12 +876,20 @@ def evaluate_acceptance(
 
     # 7. Clean Operation (Zero Unexpected Console Errors / Failed Requests / Cleanup Errors)
     unexpected_errors = results.get("unexpected_console_errors", [])
+    unexpected_page_errors = results.get("unexpected_page_errors", [])
     unexpected_reqs = results.get("unexpected_failed_requests", [])
     cleanup_errors = results.get("cleanup_errors", [])
 
-    c7_passed = len(unexpected_errors) == 0 and len(unexpected_reqs) == 0 and len(cleanup_errors) == 0
+    c7_passed = (
+        len(unexpected_errors) == 0
+        and len(unexpected_page_errors) == 0
+        and len(unexpected_reqs) == 0
+        and len(cleanup_errors) == 0
+    )
     if len(unexpected_errors) > 0:
         failures.append(f"Unexpected console errors detected ({len(unexpected_errors)}): {unexpected_errors}")
+    if len(unexpected_page_errors) > 0:
+        failures.append(f"Unexpected page errors detected ({len(unexpected_page_errors)}): {unexpected_page_errors}")
     if len(unexpected_reqs) > 0:
         failures.append(f"Unexpected failed network requests detected ({len(unexpected_reqs)}): {unexpected_reqs}")
     if len(cleanup_errors) > 0:
@@ -787,7 +987,9 @@ def evaluate_acceptance(
                 and rec_valid
             )
         else:
-            obs_passed = (obs.get("artifact_integrity_verified") is True and obs.get("chunk_count", 0) > 0) if obs else True
+            obs_passed = (
+                (obs.get("artifact_integrity_verified") is True and obs.get("chunk_count", 0) > 0) if obs else True
+            )
             p5_passed = (
                 p5.get("real_worker_pipeline_to_ready") is True
                 and p5.get("embedding_stage_verified") is True
@@ -835,6 +1037,46 @@ def evaluate_acceptance(
     elif require_phase5:
         failures.append("Phase 5 requires responsive viewport verification results, but none were recorded.")
 
+    # 12. Week 6 Real-User Journeys and Operational Recovery
+    if "week6_acceptance" in results:
+        w6 = results["week6_acceptance"]
+        if not isinstance(w6, dict):
+            w6 = {}
+        journeys = w6.get("user_journeys", {})
+        recoveries = w6.get("recoveries", {})
+        if not isinstance(journeys, dict):
+            journeys = {}
+        if not isinstance(recoveries, dict):
+            recoveries = {}
+
+        missing_journeys = [k for k in REQUIRED_WEEK6_JOURNEYS if k not in journeys]
+        failed_journeys = [k for k in REQUIRED_WEEK6_JOURNEYS if journeys.get(k) is not True]
+        missing_recoveries = [k for k in REQUIRED_WEEK6_RECOVERIES if k not in recoveries]
+        failed_recoveries = [k for k in REQUIRED_WEEK6_RECOVERIES if recoveries.get(k) is not True]
+
+        j_passed = len(missing_journeys) == 0 and len(failed_journeys) == 0
+        r_passed = len(missing_recoveries) == 0 and len(failed_recoveries) == 0
+
+        if missing_journeys:
+            failures.append(f"Week 6 missing required user journeys: {missing_journeys}")
+        if failed_journeys:
+            failures.append(
+                f"Week 6 user journeys failed or incomplete: { {k: journeys.get(k) for k in failed_journeys} }"
+            )
+        if missing_recoveries:
+            failures.append(f"Week 6 missing required recoveries: {missing_recoveries}")
+        if failed_recoveries:
+            failures.append(
+                f"Week 6 operational recoveries failed or incomplete: { {k: recoveries.get(k) for k in failed_recoveries} }"
+            )
+
+        criteria["week6_user_journeys"] = j_passed
+        criteria["week6_interruption_recovery"] = r_passed
+    elif require_week6:
+        failures.append("Week 6 acceptance verification is required but missing from results.")
+        criteria["week6_user_journeys"] = False
+        criteria["week6_interruption_recovery"] = False
+
     overall_passed = len(failures) == 0
     return overall_passed, failures, criteria
 
@@ -873,6 +1115,7 @@ def run_checks(
     require_phase2: bool = False,
     require_phase4: bool = False,
     require_phase5: bool = False,
+    require_week6: bool = False,
     search_delay_ms: int = 0,
 ) -> tuple[dict, bool]:
     """
@@ -882,6 +1125,7 @@ def run_checks(
     screenshots_dir.mkdir(parents=True, exist_ok=True)
     summary_path.parent.mkdir(parents=True, exist_ok=True)
 
+    from backend.app.core.config import settings as _settings
     results: dict = {
         "meta": {
             "chrome_path": chrome_path,
@@ -891,6 +1135,11 @@ def run_checks(
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "headless": headless,
             "search_delay_ms": search_delay_ms,
+            "runtime_profile": {
+                **runner_runtime_profile(),
+                "EMBEDDING_MODEL_NAME": _settings.EMBEDDING_MODEL_NAME,
+                "EMBEDDING_MODEL_REVISION": _settings.EMBEDDING_MODEL_REVISION,
+            },
         },
         "viewports": {},
         "routes": {},
@@ -902,13 +1151,17 @@ def run_checks(
         "contrast_checks": {},
         "api_states": {},
         "unexpected_console_errors": [],
+        "unexpected_page_errors": [],
         "unexpected_failed_requests": [],
         "simulated_offline_requests": [],
+        "cleanup_errors": [],
     }
 
     # Internal state flag to separate expected simulated offline requests from unexpected errors
     is_simulating_offline = False
-
+    allowed_simulation_requests: set[tuple[str, str]] = set()
+    expected_simulated_error_requests: set[tuple[str, str]] = set()
+    planned_cancellations: set[tuple[str, str]] = set()
     try:
         try:
             from playwright.sync_api import expect, sync_playwright
@@ -937,27 +1190,84 @@ def run_checks(
             def handle_console(msg):
                 if msg.type == "error":
                     # Ignore external font CDN failures in offline / air-gapped test environments
-                    if "fonts.googleapis.com" in msg.text or "fonts.gstatic.com" in msg.text or "net::ERR_NAME_NOT_RESOLVED" in msg.text:
+                    if (
+                        "fonts.googleapis.com" in msg.text
+                        or "fonts.gstatic.com" in msg.text
+                        or "net::ERR_NAME_NOT_RESOLVED" in msg.text
+                    ):
                         return
                     # If we are simulating offline or transient errors, network failures are expected
-                    if is_simulating_offline and (
-                        "net::ERR" in msg.text
-                        or "Failed to load resource" in msg.text
-                        or "Failed to load document quality metrics" in msg.text
+                    if is_simulating_offline:
+                        # Crucial: Unrelated JS runtime errors (TypeError, ReferenceError, etc.) MUST still fail acceptance
+                        is_js_runtime_err = any(
+                            e_pat in msg.text
+                            for e_pat in ("TypeError", "ReferenceError", "SyntaxError", "Uncaught (in promise)")
+                        )
+                        msg_loc = getattr(msg, "location", None)
+                        loc_url = msg_loc.get("url") if isinstance(msg_loc, dict) else None
+                        if not is_js_runtime_err and is_expected_simulation_console_error(
+                            msg.text,
+                            allowed_simulation_requests,
+                            location_url=loc_url,
+                        ):
+                            return
+                    msg_loc = getattr(msg, "location", None)
+                    loc_url = msg_loc.get("url") if isinstance(msg_loc, dict) else None
+                    if is_expected_simulation_console_error(
+                        msg.text,
+                        expected_simulated_error_requests,
+                        location_url=loc_url,
                     ):
                         return
                     # Ignore benign development Vite HMR WebSocket disconnection on system sleep/suspend
                     if "ERR_NETWORK_IO_SUSPENDED" in msg.text:
                         return
-                    results["unexpected_console_errors"].append({"type": msg.type, "text": msg.text})
+                    # Ignore only the explicitly exercised missing route, never arbitrary 404 responses.
+                    candidate_urls = re.findall(r"https?://[^\s\"'<>]+", msg.text)
+                    if loc_url:
+                        candidate_urls.append(loc_url)
+                    if "404" in msg.text and any(
+                        is_expected_not_found_request("GET", match.rstrip(".,);]"))
+                        for match in candidate_urls
+                    ):
+                        return
+                    results["unexpected_console_errors"].append(
+                        {"type": msg.type, "text": msg.text, "url": loc_url}
+                    )
 
             def handle_request_failed(req):
                 # Ignore external font CDN failures in offline / air-gapped test environments
-                if "fonts.googleapis.com" in req.url or "fonts.gstatic.com" in req.url or req.failure == "net::ERR_NAME_NOT_RESOLVED":
+                if (
+                    "fonts.googleapis.com" in req.url
+                    or "fonts.gstatic.com" in req.url
+                    or req.failure == "net::ERR_NAME_NOT_RESOLVED"
+                ):
                     return
 
                 if is_simulating_offline:
-                    results["simulated_offline_requests"].append({"url": req.url, "failure": req.failure})
+                    scoped = is_expected_simulation_request(
+                        req.method,
+                        req.url,
+                        allowed_simulation_requests,
+                    )
+                    if scoped:
+                        results["simulated_offline_requests"].append(
+                            {"method": req.method, "url": req.url, "failure": req.failure}
+                        )
+                        return
+                if is_expected_simulation_request(
+                    req.method,
+                    req.url,
+                    expected_simulated_error_requests,
+                ):
+                    return
+
+                # ERR_ABORTED is exempt only for an explicitly planned cancellation.
+                if req.failure == "net::ERR_ABORTED" and is_planned_request_cancellation(
+                    req.method,
+                    req.url,
+                    planned_cancellations,
+                ):
                     return
 
                 # If the request received a successful response from the server, it was not an HTTP failure
@@ -968,14 +1278,15 @@ def run_checks(
                 except Exception:
                     pass
 
-                # If a client aborted a 204 DELETE request upon dialog unmount/navigation
-                if req.method == "DELETE" and req.failure == "net::ERR_ABORTED":
-                    return
-
                 results["unexpected_failed_requests"].append({"url": req.url, "failure": req.failure})
 
             page.on("console", handle_console)
             page.on("requestfailed", handle_request_failed)
+            def handle_page_error(error):
+                results.setdefault("unexpected_page_errors", []).append(
+                    {"name": getattr(error, "name", type(error).__name__), "text": str(error)}
+                )
+            page.on("pageerror", handle_page_error)
 
             # ------------------------------------------------------------------
             # 1. Desktop 1440px Routes & Screenshots
@@ -1053,9 +1364,9 @@ def run_checks(
             model_lab_heading = page.locator("h1").inner_text() if page.locator("h1").count() > 0 else ""
             page.goto(f"{base_url}/quality", wait_until="networkidle")
             time.sleep(0.3)
-            quality_banner = (
-                page.locator("text='Quality Center · Inspection Mode'").count() > 0
-                or (page.locator("h1:has-text('Quality Center')").count() > 0 and page.locator("button:has-text('Select PDF Files')").count() == 0)
+            quality_banner = page.locator("text='Quality Center · Inspection Mode'").count() > 0 or (
+                page.locator("h1:has-text('Quality Center')").count() > 0
+                and page.locator("button:has-text('Select PDF Files')").count() == 0
             )
 
             planned_routes_ok = (
@@ -1404,6 +1715,7 @@ def run_checks(
 
             # 8b. Offline State Simulation
             is_simulating_offline = True
+            allowed_simulation_requests.update({("GET", "/api/ready"), ("GET", "/api/config/public")})
             page.route("**/api/ready", lambda route: route.abort())
             page.route("**/api/config/public", lambda route: route.abort())
 
@@ -1433,6 +1745,7 @@ def run_checks(
                 recovered_success = "Connected" in recovered_status
 
             is_simulating_offline = False
+            allowed_simulation_requests.difference_update({("GET", "/api/ready"), ("GET", "/api/config/public")})
 
             results["api_states"]["recovered_status_text"] = recovered_status
             results["api_states"]["recovered_successfully"] = recovered_success
@@ -1624,9 +1937,7 @@ def run_checks(
                                 paper_b_id = it.get("id")
 
                         if paper_a_id:
-                            status_details = page.request.get(
-                                f"{base_url}/api/papers/{paper_a_id}/status"
-                            ).json()
+                            status_details = page.request.get(f"{base_url}/api/papers/{paper_a_id}/status").json()
                             stages = status_details.get("stages", [])
                             stages_completed = {s.get("stage"): s.get("status") for s in stages}
                             embedding_ok = stages_completed.get("embedding") == "succeeded"
@@ -1662,10 +1973,7 @@ def run_checks(
                             main_text = page.locator("main").inner_text()
                             has_model = bool(
                                 expected_model
-                                and (
-                                    expected_model in main_text
-                                    or expected_model.split("/")[-1] in main_text
-                                )
+                                and (expected_model in main_text or expected_model.split("/")[-1] in main_text)
                             )
                             has_dim = bool(expected_dim != "0" and expected_dim in main_text)
                             has_norm = "Unit L2" in main_text
@@ -1759,8 +2067,7 @@ def run_checks(
                     time.sleep(0.4)
                     status_after_fail = page.request.get(f"{base_url}/api/papers/{rec_paper_id}/status").json()
                     initial_failed = (
-                        status_after_fail.get("status") == "failed"
-                        and status_after_fail.get("stage") == "indexing"
+                        status_after_fail.get("status") == "failed" and status_after_fail.get("stage") == "indexing"
                     )
 
                     # Trigger Reprocess via UI
@@ -1954,7 +2261,9 @@ def run_checks(
                 if qc_btn.count() > 0:
                     qc_btn.click()
                     qc_dialog = page.locator("[role='dialog']")
-                    qc_container = qc_dialog if (qc_dialog.count() > 0 and qc_dialog.is_visible()) else page.locator("main")
+                    qc_container = (
+                        qc_dialog if (qc_dialog.count() > 0 and qc_dialog.is_visible()) else page.locator("main")
+                    )
                     chunks_tab = page.locator("button[role='tab']:has-text('Chunks')").first
                     history_tab = page.locator("button[role='tab']:has-text('Stage History')").first
                     expect(chunks_tab).to_be_visible(timeout=10000)
@@ -2021,7 +2330,10 @@ def run_checks(
 
                     # Transient error injection & automatic recovery (without changing filters)
                     print("[10f-2d] Testing transient error injection and automatic polling recovery...")
+                    qc_paper_id = pdf_resp.url.split("/api/papers/")[1].split("/")[0]
+                    qc_chunk_endpoint = ("GET", f"/api/papers/{qc_paper_id}/chunks")
                     is_simulating_offline = True
+                    allowed_simulation_requests.add(qc_chunk_endpoint)
 
                     def abort_chunks_handler(route):
                         if "/chunks" in route.request.url:
@@ -2031,7 +2343,18 @@ def run_checks(
 
                     page.route("**/api/papers/*/chunks*", abort_chunks_handler)
                     sec_select = page.locator("select[aria-label='Filter by section']")
-                    sec_select.select_option("abstract")
+                    chosen_section = ""
+                    if sec_select.locator("option[value='abstract']").count() > 0:
+                        sec_select.select_option("abstract")
+                        chosen_section = "abstract"
+                    else:
+                        opts = sec_select.locator("option")
+                        for opt_idx in range(opts.count()):
+                            val = opts.nth(opt_idx).get_attribute("value")
+                            if val:
+                                sec_select.select_option(val)
+                                chosen_section = val or ""
+                                break
                     err_banner = page.get_by_text("Unable to connect to the ResearchMind API server")
                     expect(err_banner.first).to_be_visible(timeout=5000)
                     has_err = err_banner.count() > 0
@@ -2039,16 +2362,31 @@ def run_checks(
                     # Remove failure route without changing section filter, and wait for automatic background retry
                     page.unroute("**/api/papers/*/chunks*")
                     is_simulating_offline = False
+                    allowed_simulation_requests.discard(qc_chunk_endpoint)
 
                     # Wait for automatic background polling retry to resolve successfully
-                    with page.expect_response(lambda r: "/chunks" in r.url and r.status == 200, timeout=10000):
-                        pass
+                    with page.expect_response(
+                        lambda r: "/chunks" in r.url
+                        and r.status == 200
+                        and (not chosen_section or f"section={chosen_section}" in r.url),
+                        timeout=10000,
+                    ) as recovery_response:
+                        recovery_response = recovery_response.value
 
                     # Error banner must automatically disappear without changing filters
                     expect(err_banner).to_have_count(0, timeout=5000)
-                    expect(page.locator("text='Loaded 46 of 46 chunks'")).to_be_visible(timeout=5000)
+                    try:
+                        recovery_body = recovery_response.json()
+                        recovery_count = int(recovery_body.get("total", recovery_body.get("count", 0)))
+                    except Exception:
+                        recovery_count = 0
+                    recovered_loaded = (
+                        recovery_count > 0
+                        and sec_select.input_value() == chosen_section
+                        and page.locator(f"text='Loaded {recovery_count} of {recovery_count} chunks'").count() > 0
+                    )
                     p4_results["transient_recovery"] = (
-                        has_err and page.locator("text='Loaded 46 of 46 chunks'").count() > 0
+                        has_err and recovered_loaded
                     )
 
                     # Reset section filter to all chunks for subsequent tests
@@ -2104,7 +2442,9 @@ def run_checks(
                         chunks_tab_b.click()
                         time.sleep(0.4)
 
-                    qc_container = qc_dialog if (qc_dialog.count() > 0 and qc_dialog.is_visible()) else page.locator("main")
+                    qc_container = (
+                        qc_dialog if (qc_dialog.count() > 0 and qc_dialog.is_visible()) else page.locator("main")
+                    )
 
                     expected_b_title = "BERT: Pre-training of Deep Bidirectional Transformers"
                     # Verify Paper B title is visible and Paper B reprocess button is enabled
@@ -2203,14 +2543,12 @@ def run_checks(
                     overflow = page.evaluate("() => document.documentElement.scrollWidth > window.innerWidth")
                     h1_vis = page.locator("h1:has-text('Quality Center')").count() > 0
                     ws_select = page.locator("select[aria-label='Select Workspace']")
-                    ws_usable = (
-                        ws_select.count() > 0
-                        and (ws_select.input_value() == created_workspace_id if created_workspace_id else True)
+                    ws_usable = ws_select.count() > 0 and (
+                        ws_select.input_value() == created_workspace_id if created_workspace_id else True
                     )
                     paper_select = page.locator("select[aria-label='Select Research Paper']")
-                    paper_sel = (
-                        paper_select.count() > 0
-                        and (paper_select.input_value() == paper_a_id if paper_a_id else True)
+                    paper_sel = paper_select.count() > 0 and (
+                        paper_select.input_value() == paper_a_id if paper_a_id else True
                     )
                     pipe_vis = (
                         page.locator("text='6-Stage Processing Pipeline'").count() > 0
@@ -2342,19 +2680,57 @@ def run_checks(
                 quality_h1 = page.locator("h1:has-text('Quality Center')")
                 no_dropzone = page.locator("button:has-text('Select PDF Files')").count() == 0
                 p4_results["quality_route_guidance"] = (
-                    (quality_guidance.count() > 0 and "Quality Center · Inspection Mode" in guidance_text)
-                    or (quality_h1.count() > 0 and no_dropzone)
-                )
+                    quality_guidance.count() > 0 and "Quality Center · Inspection Mode" in guidance_text
+                ) or (quality_h1.count() > 0 and no_dropzone)
 
                 results["phase2_lifecycle"] = p2_results
+
+                if require_week6:
+                    from scripts.browser_acceptance_journeys import run_week6_user_journeys_and_recoveries
+
+                    def _set_sim_offline(v: bool, allowed_requests: list[tuple[str, str]] | None = None):
+                        nonlocal is_simulating_offline, allowed_simulation_requests
+                        is_simulating_offline = v
+                        allowed_simulation_requests = set(allowed_requests) if (v and allowed_requests) else set()
+
+                    def _set_expected_http_error(v: bool, method: str = "", endpoint: str = ""):
+                        if v and method and endpoint:
+                            expected_simulated_error_requests.add((method.upper(), endpoint))
+                        elif not v:
+                            expected_simulated_error_requests.clear()
+
+                    def _set_planned_cancellation(v: bool, method: str = "", endpoint: str = ""):
+                        if v and method and endpoint:
+                            planned_cancellations.add((method.upper(), endpoint))
+                        elif not v:
+                            planned_cancellations.clear()
+
+                    w6_results = run_week6_user_journeys_and_recoveries(
+                        page=page,
+                        context=context,
+                        base_url=base_url,
+                        screenshots_dir=screenshots_dir,
+                        drain_worker_fn=drain_worker_engine,
+                        create_pdf_fn=create_academic_pdf,
+                        create_pdf_b_fn=create_academic_pdf_b,
+                        set_simulating_offline_fn=_set_sim_offline,
+                        set_expected_http_error_fn=_set_expected_http_error,
+                        set_planned_cancellation_fn=_set_planned_cancellation,
+                    )
+                    w6_cleanup_errors = w6_results.pop("cleanup_errors", [])
+                    if w6_cleanup_errors:
+                        results.setdefault("cleanup_errors", []).extend(w6_cleanup_errors)
+                    results["week6_acceptance"] = w6_results
             finally:
                 # Clean temporary test fixtures
                 try:
                     valid_pdf_a_path.unlink(missing_ok=True)
                     valid_pdf_b_path.unlink(missing_ok=True)
                     corrupt_pdf_path.unlink(missing_ok=True)
-                except Exception:
-                    pass
+                except Exception as cleanup_err:
+                    err_msg = f"Exception cleaning up browser verification PDF fixtures: {cleanup_err}"
+                    results.setdefault("cleanup_errors", []).append(err_msg)
+                    print(f"\n[CLEANUP ERROR] {err_msg}", file=sys.stderr)
 
                 # If workspace deletion failed or was aborted midway, clean up via API
                 if created_workspace_id:
@@ -2383,6 +2759,7 @@ def run_checks(
         require_phase2=require_phase2,
         require_phase4=require_phase4,
         require_phase5=require_phase5,
+        require_week6=require_week6,
     )
     results["acceptance_evaluation"] = {
         "passed": passed,
@@ -2464,6 +2841,14 @@ def main():
         help="Require Phase 5 Index Lifecycle acceptance criteria to pass",
     )
     parser.add_argument(
+        "--require-week6",
+        "--require-acceptance",
+        dest="require_week6",
+        action="store_true",
+        default=False,
+        help="Require Week 6 real-user journeys and recovery acceptance criteria to pass",
+    )
+    parser.add_argument(
         "--search-delay-ms",
         type=int,
         default=int(os.environ.get("SEARCH_DELAY_MS", "0")),
@@ -2484,6 +2869,7 @@ def main():
         require_phase2=args.require_phase2,
         require_phase4=args.require_phase4,
         require_phase5=args.require_phase5,
+        require_week6=args.require_week6,
         search_delay_ms=args.search_delay_ms,
     )
 
