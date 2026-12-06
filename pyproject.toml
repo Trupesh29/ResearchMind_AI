@@ -13,3 +13,9 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "backend/migrations/env.py" = ["F401", "E402"]
 "tests/backend/conftest.py" = ["E402"]
+
+[tool.pytest.ini_options]
+markers = [
+    "clean_install: opt-in isolated virtualenv clean-install verification tests",
+]
+addopts = "-m 'not clean_install'"
