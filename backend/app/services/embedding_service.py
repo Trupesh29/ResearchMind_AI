@@ -12,16 +12,26 @@ Features:
 
 from __future__ import annotations
 
+from backend.app.core.runtime_profile import apply_cpu_thread_limits
+
+apply_cpu_thread_limits()
+
 import hashlib
 import json
 import logging
 import os
+import threading
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import numpy as np
-from sentence_transformers import SentenceTransformer
+try:
+    import numpy as np
+except ImportError:
+    np = None  # type: ignore[assignment]
+
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
 
 from backend.app.core.config import get_settings
 from backend.app.services.chunking_service import (
@@ -29,6 +39,11 @@ from backend.app.services.chunking_service import (
     TOKENIZER_MODEL_NAME,
     TOKENIZER_REVISION,
     get_tokenizer,
+)
+from backend.app.services.model_assets import (
+    build_missing_assets_error,
+    configure_hf_offline_env,
+    resolve_model_asset_mode,
 )
 
 logger = logging.getLogger(__name__)
@@ -38,46 +53,84 @@ EMBEDDING_MODEL_REVISION: str = TOKENIZER_REVISION
 EMBEDDING_DIMENSION: int = 384
 EMBEDDING_NORMALIZATION: str = "l2"
 
+_embedding_model_lock: threading.Lock = threading.Lock()
 _embedding_model_instance: SentenceTransformer | None = None
 
 
 def get_embedding_model() -> SentenceTransformer:
-    """Retrieve or initialize the cached SentenceTransformer singleton on CPU/configured device."""
+    """Retrieve or initialize the cached SentenceTransformer singleton on CPU/configured device.
+
+    Thread-safe initialization with double-checked locking.
+    """
     global _embedding_model_instance
     if _embedding_model_instance is None:
-        current_settings = get_settings()
-        model_name = getattr(current_settings, "EMBEDDING_MODEL_NAME", EMBEDDING_MODEL_NAME) or EMBEDDING_MODEL_NAME
-        revision = getattr(current_settings, "EMBEDDING_MODEL_REVISION", EMBEDDING_MODEL_REVISION) or EMBEDDING_MODEL_REVISION
+        with _embedding_model_lock:
+            if _embedding_model_instance is None:
+                current_settings = get_settings()
+                model_name = (
+                    getattr(current_settings, "EMBEDDING_MODEL_NAME", EMBEDDING_MODEL_NAME) or EMBEDDING_MODEL_NAME
+                )
+                revision = (
+                    getattr(current_settings, "EMBEDDING_MODEL_REVISION", EMBEDDING_MODEL_REVISION)
+                    or EMBEDDING_MODEL_REVISION
+                )
 
-        if model_name != EMBEDDING_MODEL_NAME:
-            raise ValueError(
-                f"Unsupported embedding model '{model_name}'. Expected baseline '{EMBEDDING_MODEL_NAME}'."
-            )
-        if revision != EMBEDDING_MODEL_REVISION:
-            raise ValueError(
-                f"Unsupported revision '{revision}' for model '{model_name}'. Expected '{EMBEDDING_MODEL_REVISION}'."
-            )
+                if model_name != EMBEDDING_MODEL_NAME:
+                    raise ValueError(
+                        f"Unsupported embedding model '{model_name}'. Expected baseline '{EMBEDDING_MODEL_NAME}'."
+                    )
+                if revision != EMBEDDING_MODEL_REVISION:
+                    raise ValueError(
+                        f"Unsupported revision '{revision}' for model '{model_name}'. Expected '{EMBEDDING_MODEL_REVISION}'."
+                    )
 
-        configured_device = getattr(current_settings, "EMBEDDING_DEVICE", "cpu") or "cpu"
-        if configured_device == "auto":
-            try:
-                import torch
+                configured_device = getattr(current_settings, "EMBEDDING_DEVICE", "cpu") or "cpu"
+                if configured_device == "auto":
+                    try:
+                        import torch
 
-                device = "cuda" if torch.cuda.is_available() else "cpu"
-            except ImportError:
-                device = "cpu"
-        else:
-            device = configured_device
+                        device = "cuda" if torch.cuda.is_available() else "cpu"
+                    except ImportError:
+                        device = "cpu"
+                else:
+                    device = configured_device
 
-        try:
-            model = SentenceTransformer(model_name, device=device)
-        except Exception as exc:
-            raise RuntimeError(
-                f"Actionable Error: Could not load SentenceTransformer '{model_name}'. "
-                f"Ensure model weights are cached locally: {exc}"
-            ) from exc
+                asset_mode = resolve_model_asset_mode(current_settings)
+                configure_hf_offline_env(asset_mode)
 
-        _embedding_model_instance = model
+                try:
+                    from sentence_transformers import SentenceTransformer
+                except ImportError as exc:
+                    raise RuntimeError(
+                        "sentence-transformers is required for embedding generation. "
+                        "Install with: uv pip install -r backend/requirements-ml.txt"
+                    ) from exc
+
+                try:
+                    model = SentenceTransformer(
+                        model_name,
+                        revision=revision,
+                        device=device,
+                        local_files_only=True,
+                    )
+                except Exception as local_exc:
+                    if asset_mode != "online":
+                        raise build_missing_assets_error(
+                            "SentenceTransformer", model_name, revision, asset_mode, local_exc
+                        ) from local_exc
+                    try:
+                        model = SentenceTransformer(
+                            model_name,
+                            revision=revision,
+                            device=device,
+                            local_files_only=False,
+                        )
+                    except Exception as exc:
+                        raise build_missing_assets_error(
+                            "SentenceTransformer", model_name, revision, asset_mode, exc
+                        ) from exc
+
+                _embedding_model_instance = model
     return _embedding_model_instance
 
 
@@ -259,10 +312,7 @@ def load_generation_embeddings(
             )
             return None
         if meta.get("dtype") != "float32":
-            logger.warning(
-                f"Embedding cache dtype mismatch for {paper_id}/{run_id}: "
-                f"{meta.get('dtype')} != float32"
-            )
+            logger.warning(f"Embedding cache dtype mismatch for {paper_id}/{run_id}: {meta.get('dtype')} != float32")
             return None
         if meta.get("normalization") != EMBEDDING_NORMALIZATION:
             logger.warning(
