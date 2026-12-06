@@ -11,12 +11,12 @@
 
 Week 4 completes the Grounded Research Assistant and final SciCite model evaluation:
 1. **Grounded Research Assistant API (`POST /api/research/query`):**
-   - Untrusted XML framing (`<source id="...">...</source>`) preventing prompt breakout and hallucinations.
+   - Untrusted source sanitization and citation-grounded answering.
    - Conversational thread context management with scoped standalone query rewriting.
    - Persistent `conversations` and `messages` tables via Alembic migration `0012_add_assistant_conversations_and_messages.py`.
 2. **Citation Verification & Calibrated Abstention:**
    - Strict claim-level citation markers (`[1]`, `[2]`).
-   - Claim verification ensuring citations directly match retrieved evidence text and metadata.
+   - Claim verification checking lexical overlap, phrase bigrams, signed numeric/unit context, and term-level polarity against retrieved evidence text; sentences without valid citation markers or failing these checks are removed rather than guaranteeing removal of every possible unsupported claim.
    - Calibrated honest abstention when evidence is insufficient or completely absent (tested with unanswerable queries such as Martian conditions), providing clear reasoning rather than fabricating facts.
 3. **Split Workspace UI (`ResearchAssistantPage.tsx`):**
    - Left pane: Synchronized PDF document viewer with page navigation, zoom, and cited quote highlight cards.
@@ -102,11 +102,17 @@ True: result     |                    27 |                 8 |               224
 
 ## 4. Verification & Test Evidence
 
-- **Backend Assistant Suite:** `pytest tests/backend/test_week4_assistant.py` → **5/5 passed (11.73s)**.
-  - `test_query_rewriting_and_prompt_framing`: verified prompt framing and conversational rewriting.
-  - `test_assistant_grounded_query_success`: verified citations, conversation creation, and response schema.
-  - `test_calibrated_abstention_on_unanswerable_query`: verified honest abstention without hallucinated citations.
-  - `test_conversation_lifecycle_and_persistence`: verified listing, retrieval, and deletion of threads.
-  - `test_scicite_test_split_evaluation_integrity`: verified held-out test evaluation report integrity.
-- **Frontend Vitest Suite:** `npm test -- --run` → **7 test files, 69/69 passed (15.86s)**.
+- **Backend Assistant Suite:** `pytest tests/backend/test_week4_assistant.py` → **24/24 passed (55.07s)**.
+  - `test_research_query_grounded_response_with_citations`: verified citations, conversation creation, and response schema.
+  - `test_research_query_calibrated_abstention`: verified honest abstention without hallucinated citations on out-of-scope query.
+  - `test_query_rewriter_and_conversation_persistence`: verified conversational query rewriting with historical context.
+  - `test_untrusted_prompt_boundary_formatting`: verified prompt injection boundary defense.
+  - `test_research_query_validation_errors`: verified invalid inputs and 422 schema validation.
+  - `test_unsupported_citation_marker_rejection`: verified rejection of unsourced claims.
+  - `test_negation_contradiction_rejection`: verified rejection of sentences with opposite polarity.
+  - `test_prompt_injection_in_passage_sanitized`: verified instruction stripping from passages.
+  - `test_numeric_contradiction_rejection`: verified rejection of mutated factual numbers.
+  - `test_double_negation_polarity_handling`: verified support for double negations without false contradiction.
+  - `test_repeated_citation_marker_deduplication`: verified deduplication of identical citation markers.
+- **Frontend Vitest Suite:** `npm test -- --run` → **8 test files, 71/71 passed (27.63s)**.
 - **TypeScript & Lint:** Clean compile, 0 diagnostics.
