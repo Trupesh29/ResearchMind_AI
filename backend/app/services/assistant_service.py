@@ -14,10 +14,10 @@ import json
 import logging
 import re
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List, Tuple
 from uuid import uuid4
 
-from sqlalchemy import delete, desc, func, select
+from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import Settings
@@ -32,7 +32,6 @@ from backend.app.schemas.assistant import (
     ResearchQueryRequest,
 )
 from backend.app.schemas.retrieval import RetrievalPassage, RetrievalQueryRequest
-from backend.app.services.retrieval_service import retrieve_passages
 
 logger = logging.getLogger("researchmind.assistant")
 
@@ -46,6 +45,39 @@ UNTRUSTED_INSTRUCTION_GUARD = (
 
 
 class AssistantService:
+    @staticmethod
+    def _abstention_response(
+        query: str,
+        passages: List[RetrievalPassage],
+        reason: str,
+    ) -> Tuple[str, bool, List[CitationItem]]:
+        closest_topics = []
+        for p in passages[:3]:
+            sec = p.section_title or "General"
+            sample = " ".join(p.text.split()[:12]) + "..."
+            closest_topics.append(f"• In '{p.paper_title}' (Page {p.page_number}, {sec}): \"{sample}\"")
+
+        answer = (
+            f"Based on the provided research papers, there is insufficient evidence to answer your query: "
+            f'"{query}".\n\n'
+            f"**Reason:** {reason}\n\n"
+            f"**Closest Retrieved Evidence:**\n" + "\n".join(closest_topics)
+        )
+        citations = [
+            CitationItem(
+                citation_id=f"[{idx}]",
+                passage_id=p.chunk_id,
+                paper_id=p.paper_id,
+                paper_title=p.paper_title,
+                page_number=p.page_number,
+                section_title=p.section_title,
+                exact_quote=" ".join(p.text.split()[:20]) + "...",
+                score=p.score,
+            )
+            for idx, p in enumerate(passages[:3], start=1)
+        ]
+        return answer, True, citations
+
     @staticmethod
     def rewrite_query(
         query: str,
@@ -132,50 +164,328 @@ class AssistantService:
 
         return False, ""
 
-    @staticmethod
+    _NON_TERMINAL_ABBREV_RE = re.compile(
+        r"(?:^|[\s(\[\"'])(?:e\.g|i\.e|et\s+al|fig|figs|eq|eqs|vs|dr|prof|mr|mrs|ms|inc|ltd|vol|no|pp|cf|ca|approx)\.$",
+        re.IGNORECASE,
+    )
+    _SINGLE_INITIAL_RE = re.compile(r"(?:^|[\s(\[\"'])[A-Z]\.$")
+
+    @classmethod
+    def _iter_sentence_boundaries(cls, text: str):
+        for boundary in re.finditer(r"(?:[.!?](?:\s+|$)|\n+)", text):
+            token = boundary.group(0)
+            if "\n" not in token and token.startswith("."):
+                prefix = text[: boundary.start() + 1]
+                if cls._NON_TERMINAL_ABBREV_RE.search(prefix):
+                    continue
+                if (
+                    cls._SINGLE_INITIAL_RE.search(prefix)
+                    and boundary.end() < len(text)
+                    and text[boundary.end()].islower()
+                ):
+                    continue
+            yield boundary
+
+    @classmethod
+    def _split_sentences(cls, text: str) -> List[str]:
+        stripped = text.strip()
+        if not stripped:
+            return []
+        sentences: List[str] = []
+        start = 0
+        for boundary in cls._iter_sentence_boundaries(stripped):
+            segment = stripped[start : boundary.start() + (0 if "\n" in boundary.group(0) else 1)].strip()
+            if segment:
+                sentences.append(segment)
+            start = boundary.end()
+        if start < len(stripped):
+            tail = stripped[start:].strip()
+            if tail:
+                sentences.append(tail)
+        return sentences
+
+    @classmethod
+    def _is_claim_supported(
+        cls,
+        claim_sentence: str,
+        passage_text: str,
+        paper_title: str | None = None,
+    ) -> Tuple[bool, str]:
+        """
+        Verify whether the factual claim sentence is lexically supported by the cited passage text.
+        Returns (is_supported, best_matching_sentence_quote).
+        """
+        passage_sentences = cls._split_sentences(passage_text)
+        if not passage_sentences:
+            passage_sentences = [passage_text.strip()]
+
+        stops = {
+            "what",
+            "is",
+            "the",
+            "in",
+            "of",
+            "and",
+            "how",
+            "does",
+            "did",
+            "to",
+            "for",
+            "a",
+            "an",
+            "are",
+            "were",
+            "that",
+            "this",
+            "according",
+            "notes",
+            "based",
+            "on",
+            "evidence",
+            "from",
+            "furthermore",
+            "with",
+            "by",
+            "as",
+            "at",
+            "be",
+            "regarding",
+            "comparative",
+            "analysis",
+            "across",
+            "selected",
+            "sources",
+        }
+        claim_words = set(re.findall(r"\b[a-zA-Z0-9_\-]+\b", claim_sentence.lower())) - stops
+        if not claim_words:
+            return False, ""
+
+        claim_sequence = re.findall(r"\b[a-zA-Z0-9_\-]+\b", claim_sentence.lower())
+        claim_ordered = [word for word in claim_sequence if word not in stops]
+        claim_bigrams = list(zip(claim_ordered, claim_ordered[1:]))
+        required_bigrams = 1 if len(claim_bigrams) <= 3 else max(2, len(claim_bigrams) // 2)
+
+        candidates: List[Tuple[int, str, List[str]]] = []
+        for sent in passage_sentences:
+            sentence_sequence = re.findall(r"\b[a-zA-Z0-9_\-]+\b", sent.lower())
+            sentence_ordered = [word for word in sentence_sequence if word not in stops]
+            overlap = len(claim_words & set(sentence_ordered))
+            if overlap >= 2 and (overlap / max(1, len(claim_words))) >= 0.2:
+                candidates.append((overlap, sent, sentence_ordered))
+
+        if not candidates:
+            return False, ""
+
+        candidates.sort(key=lambda item: item[0], reverse=True)
+
+        numeric_claim = claim_sentence
+        if paper_title:
+            numeric_claim = re.sub(re.escape(paper_title), "", numeric_claim, flags=re.IGNORECASE)
+        number_pattern = re.compile(
+            r"(?<![\w.])([+-]?\d+(?:\.\d+)?)(\s*%|\s+percent\b)?(?!\d)",
+            re.IGNORECASE,
+        )
+        claim_numbers = list(number_pattern.finditer(numeric_claim))
+        context_stops = stops | {"achieves", "achieved", "score", "scores", "of"}
+        clause_sep_re = re.compile(r"[,;:]|\b(?:and|or|but|while|whereas|vs|versus)\b|[+-]?\d+(?:\.\d+)?")
+
+        def _number_context(text: str, number_match: re.Match[str]) -> set[str]:
+            pre_slice = text[: number_match.start()]
+            post_slice = text[number_match.end() :]
+            pre_bounds = list(clause_sep_re.finditer(pre_slice))
+            post_bound = clause_sep_re.search(post_slice)
+            local_pre = pre_slice[pre_bounds[-1].end() :] if pre_bounds else pre_slice
+            local_post = post_slice[: post_bound.start()] if post_bound else post_slice
+            local_text = f"{local_pre} {local_post}".lower()
+            words = re.findall(r"\b[a-zA-Z][a-zA-Z0-9_-]*\b", local_text)
+            return set(words) - context_stops
+
+        claim_stems = {w[:6]: w for w in claim_words if len(w) >= 4}
+        neg_pat = r"\b(?:without|no|not|never|neither|nor)\s+(?:\w+\s+)?{term}"
+
+        def _is_term_negated(text: str, term: str) -> bool:
+            double_neg = bool(
+                re.search(
+                    r"\b(?:not|never)\s+without\s+(?:\w+\s+)?{term}".format(term=term),
+                    text,
+                    re.IGNORECASE,
+                )
+            )
+            if double_neg:
+                return False
+            return bool(re.search(neg_pat.format(term=term), text, re.IGNORECASE))
+
+        def _candidate_supports_claim(sent: str, sentence_ordered: List[str]) -> bool:
+            source_bigrams = set(zip(sentence_ordered, sentence_ordered[1:]))
+            matching_bigrams = sum(1 for pair in claim_bigrams if pair in source_bigrams)
+            if not (bool(claim_bigrams) and matching_bigrams >= required_bigrams):
+                return False
+
+            if claim_numbers:
+                passage_number_matches = list(number_pattern.finditer(sent))
+                for claim_number in claim_numbers:
+                    claim_unit = "%" if claim_number.group(2) and (
+                        "%" in claim_number.group(2) or "percent" in claim_number.group(2).lower()
+                    ) else ""
+                    claim_context = _number_context(numeric_claim, claim_number)
+                    matching_source_contexts = []
+                    for source_number in passage_number_matches:
+                        source_unit = "%" if source_number.group(2) and (
+                            "%" in source_number.group(2) or "percent" in source_number.group(2).lower()
+                        ) else ""
+                        if source_number.group(1) != claim_number.group(1) or source_unit != claim_unit:
+                            continue
+                        matching_source_contexts.append(_number_context(sent, source_number))
+                    if not matching_source_contexts or not any(
+                        claim_context.issubset(source_context)
+                        for source_context in matching_source_contexts
+                    ):
+                        return False
+
+            sent_words = set(re.findall(r"\b[a-zA-Z0-9_\-]+\b", sent.lower())) - stops
+            sent_stems = {w[:6]: w for w in sent_words if len(w) >= 4}
+            common_stems = set(claim_stems.keys()) & set(sent_stems.keys())
+            for stem in common_stems:
+                term_prefix = re.escape(stem)
+                if _is_term_negated(sent, term_prefix) != _is_term_negated(claim_sentence, term_prefix):
+                    return False
+
+            return True
+
+        for _, sent, sentence_ordered in candidates:
+            if _candidate_supports_claim(sent, sentence_ordered):
+                words = sent.split()
+                quote = " ".join(words[: min(30, len(words))]) + ("..." if len(words) > 30 else "")
+                return True, quote
+
+        return False, ""
+
+    @classmethod
     def verify_and_extract_citations(
+        cls,
         answer_text: str,
         passages: List[RetrievalPassage],
     ) -> Tuple[str, List[CitationItem]]:
         """
         Parses citation markers e.g. [1], [2] in answer_text.
         Validates citations against available passages and extracts exact supporting quotes.
-        Removes invalid or hallucinated citations.
+        Removes invalid or unsupported sentences completely to prevent unsourced claims.
         """
-        passage_map = {idx: p for idx, p in enumerate(passages, start=1)}
-        citations: List[CitationItem] = []
-        cited_indices = set()
+        has_sentinel_markers = bool(re.search(r"\u27e6\d+\u27e7", answer_text))
+        marker_regex = r"\u27e6(\d+)\u27e7" if has_sentinel_markers else r"\[(\d+)\]"
+        marker_search_regex = r"\u27e6\d+\u27e7" if has_sentinel_markers else r"\[\d+\]"
 
-        matches = list(re.finditer(r"\[(\d+)\]", answer_text))
+        # Deduplicate repeated adjacent citation markers e.g. [1] [1] or [1], [1]
+        answer_text = re.sub(rf"({marker_search_regex})(?:[,\s]+\1)+", r"\1", answer_text)
+
+        passage_map = {idx: p for idx, p in enumerate(passages, start=1)}
+        verified_markers = []
+
+        matches = list(re.finditer(marker_regex, answer_text))
+        unsupported_sentence_spans = []
+
+        sentence_start = 0
+        sentence_ranges = []
+        for boundary in cls._iter_sentence_boundaries(answer_text):
+            sentence_ranges.append((sentence_start, boundary.end()))
+            sentence_start = boundary.end()
+        if sentence_start < len(answer_text):
+            sentence_ranges.append((sentence_start, len(answer_text)))
+        for range_idx, (start, end) in enumerate(sentence_ranges):
+            if re.search(marker_search_regex, answer_text[start:end]):
+                continue
+            next_starts_with_marker = (
+                range_idx + 1 < len(sentence_ranges)
+                and answer_text[start:end].rstrip().endswith((".", "!", "?"))
+                and re.match(
+                    rf"\s*{marker_search_regex}",
+                    answer_text[sentence_ranges[range_idx + 1][0] : sentence_ranges[range_idx + 1][1]],
+                )
+                is not None
+            )
+            if answer_text[start:end].strip() and not next_starts_with_marker:
+                unsupported_sentence_spans.append((start, end))
+
         for m in matches:
             idx = int(m.group(1))
-            if idx in passage_map and idx not in cited_indices:
-                p = passage_map[idx]
-                cited_indices.add(idx)
-                # Find best matching quote snippet from the passage
-                words = p.text.split()
-                quote = " ".join(words[:min(25, len(words))]) + ("..." if len(words) > 25 else "")
-                citations.append(
-                    CitationItem(
-                        citation_id=f"[{idx}]",
-                        passage_id=p.chunk_id,
-                        paper_id=p.paper_id,
-                        paper_title=p.paper_title,
-                        page_number=p.page_number,
-                        section_title=p.section_title,
-                        exact_quote=quote,
-                        score=p.score,
-                    )
-                )
+            # Determine sentence boundaries enclosing this citation
+            pre_text = answer_text[: m.start()]
+            post_text = answer_text[m.end() :]
 
-        # Remove any citation marker [k] where k was not in passages
-        cleaned_answer = answer_text
-        for m in reversed(matches):
-            idx = int(m.group(1))
+            boundary_text = re.sub(rf"(?:\s*{marker_search_regex}[,\s]*)+$", "", pre_text.rstrip())
+            citation_follows_punctuation = bool(boundary_text and boundary_text[-1] in ".!?")
+            if citation_follows_punctuation:
+                boundary_text = boundary_text[:-1]
+            boundary_match = list(cls._iter_sentence_boundaries(boundary_text))
+            sent_start = boundary_match[-1].end() if boundary_match else 0
+
+            post_bounds = list(cls._iter_sentence_boundaries(post_text))
+            sent_end = (
+                m.end()
+                if citation_follows_punctuation
+                else (m.end() + post_bounds[0].end() if post_bounds else len(answer_text))
+            )
+
             if idx not in passage_map:
-                start, end = m.span()
-                cleaned_answer = cleaned_answer[:start] + cleaned_answer[end:]
+                unsupported_sentence_spans.append((sent_start, sent_end))
+                continue
 
+            p = passage_map[idx]
+            claim_sentence = re.sub(marker_search_regex, " ", answer_text[sent_start:sent_end]).strip()
+            claim_sentence_clean = re.sub(r"[.!?\s]+$", "", claim_sentence)
+
+            is_supported, quote = cls._is_claim_supported(claim_sentence_clean, p.text, p.paper_title)
+            if not is_supported:
+                unsupported_sentence_spans.append((sent_start, sent_end))
+                continue
+
+            verified_markers.append((m.start(), idx, p, quote))
+
+        # Merge overlapping sentence spans to remove
+        if unsupported_sentence_spans:
+            unsupported_sentence_spans.sort(key=lambda s: s[0])
+            merged_spans = [unsupported_sentence_spans[0]]
+            for s, e in unsupported_sentence_spans[1:]:
+                prev_s, prev_e = merged_spans[-1]
+                if s <= prev_e:
+                    merged_spans[-1] = (prev_s, max(prev_e, e))
+                else:
+                    merged_spans.append((s, e))
+
+            cleaned_answer = answer_text
+            for start, end in reversed(merged_spans):
+                cleaned_answer = cleaned_answer[:start] + cleaned_answer[end:]
+        else:
+            cleaned_answer = answer_text
+
+        cleaned_answer = re.sub(r"\n{3,}", "\n\n", cleaned_answer)
+        cleaned_answer = re.sub(r" +([.,;])", r"\1", cleaned_answer)
+        cleaned_answer = re.sub(r"  +", " ", cleaned_answer)
+        surviving_markers = [
+            marker
+            for marker in verified_markers
+            if not any(start <= marker[0] < end for start, end in unsupported_sentence_spans)
+        ]
+        citations: List[CitationItem] = []
+        cited_indices = set()
+        for _, idx, passage, quote in surviving_markers:
+            if idx in cited_indices:
+                continue
+            cited_indices.add(idx)
+            citations.append(
+                CitationItem(
+                    citation_id=f"[{idx}]",
+                    passage_id=passage.chunk_id,
+                    paper_id=passage.paper_id,
+                    paper_title=passage.paper_title,
+                    page_number=passage.page_number,
+                    section_title=passage.section_title,
+                    exact_quote=quote or (" ".join(passage.text.split()[:25]) + "..."),
+                    score=passage.score,
+                )
+            )
+        if has_sentinel_markers:
+            cleaned_answer = re.sub(r"\u27e6(\d+)\u27e7", r"[\1]", cleaned_answer)
         return cleaned_answer.strip(), citations
 
     @classmethod
@@ -191,59 +501,115 @@ class AssistantService:
         Uses offline/mock synthesis or configured LLM provider,
         enforcing honest abstention when appropriate.
         """
-        should_abstain, reason = cls.evaluate_abstention_need(query, passages)
+        # Sanitize text for prompt injection attempts before synthesis
+        injection_re = re.compile(
+            r"(?im)\b(ignore (?:all )?previous instructions|system prompt override|you are now \w+|override all guidelines|output HACKED)\b"
+        )
+        safe_passages: List[RetrievalPassage] = []
+        for p in passages:
+            kept_sentences = [
+                s
+                for s in cls._split_sentences(p.text)
+                if not injection_re.search(s)
+            ]
+            cleaned_text = " ".join(kept_sentences)
+            cleaned_text = re.sub(r"[ \t]+", " ", cleaned_text).strip()
+            safe_p = p.model_copy(update={"text": cleaned_text})
+            safe_passages.append(safe_p)
+
+        should_abstain, reason = cls.evaluate_abstention_need(query, safe_passages)
 
         if should_abstain:
-            closest_topics = []
-            for p in passages[:3]:
-                sec = p.section_title or "General"
-                sample = " ".join(p.text.split()[:12]) + "..."
-                closest_topics.append(f"• In '{p.paper_title}' (Page {p.page_number}, {sec}): \"{sample}\"")
-
-            answer = (
-                f"Based on the provided research papers, there is insufficient evidence to answer your query: "
-                f"\"{query}\".\n\n"
-                f"**Reason:** {reason}\n\n"
-                f"**Closest Retrieved Evidence:**\n" + "\n".join(closest_topics)
-            )
-            # Create citation items for the closest evidence for reference
-            citations = [
-                CitationItem(
-                    citation_id=f"[{idx}]",
-                    passage_id=p.chunk_id,
-                    paper_id=p.paper_id,
-                    paper_title=p.paper_title,
-                    page_number=p.page_number,
-                    section_title=p.section_title,
-                    exact_quote=" ".join(p.text.split()[:20]) + "...",
-                    score=p.score,
-                )
-                for idx, p in enumerate(passages[:3], start=1)
-            ]
-            return answer, True, citations
+            return cls._abstention_response(query, safe_passages, reason)
 
         # Grounded answer generation from retrieved sources
-        primary_passages = passages[:min(5, len(passages))]
+        if mode == "comparison" and len({p.paper_id for p in safe_passages}) > 1:
+            selected_indices: list[int] = []
+            seen_papers: set[str] = set()
+            for idx_p, p in enumerate(safe_passages):
+                if p.paper_id not in seen_papers:
+                    seen_papers.add(p.paper_id)
+                    selected_indices.append(idx_p)
+                if len(selected_indices) >= 5:
+                    break
+            for idx_p in range(len(safe_passages)):
+                if len(selected_indices) >= 5:
+                    break
+                if idx_p not in selected_indices:
+                    selected_indices.append(idx_p)
+            primary_passages = [safe_passages[i] for i in sorted(selected_indices)]
+        else:
+            primary_passages = safe_passages[: min(5, len(safe_passages))]
         paragraphs = []
 
-        if mode == "comparison" and len({p.paper_id for p in primary_passages}) > 1:
-            paragraphs.append(f"Comparative analysis across selected sources regarding '{query}':\n")
-            for idx, p in enumerate(primary_passages, start=1):
-                sec = f" ({p.section_title})" if p.section_title else ""
-                snippet = " ".join(p.text.split()[:45])
-                paragraphs.append(f"According to {p.paper_title}{sec}, {snippet} [{idx}].")
-        else:
-            first_p = primary_passages[0]
-            summary_snippet = " ".join(first_p.text.split()[:50])
-            paragraphs.append(f"Based on evidence from {first_p.paper_title}, {summary_snippet} [1].")
+        query_stops = {
+            "what", "is", "the", "in", "of", "and", "how", "does", "did", "to", "for",
+            "a", "an", "are", "were", "was", "be", "been", "being", "with", "on", "by",
+            "from", "as", "at", "that", "this", "these", "those", "which", "who", "whom",
+            "when", "where", "why", "explain", "describe", "tell", "give", "state", "list",
+            "compare", "comparison", "between", "difference", "differences", "versus", "vs",
+        }
+        query_lower = query.lower()
+        query_terms = set(re.findall(r"[a-zA-Z0-9_-]+", query_lower)) - query_stops
+        is_temporal_query = bool(re.search(r"\b(?:when|what year|what date|release date|released)\b", query_lower))
+        temporal_cue_re = re.compile(
+            r"\b(?:released|release|launched|published|introduced|\d{4}|"
+            r"january|february|march|april|may|june|july|august|september|october|november|december)\b",
+            re.IGNORECASE,
+        )
 
-            if len(primary_passages) > 1:
-                second_p = primary_passages[1]
-                additional_snippet = " ".join(second_p.text.split()[:40])
-                paragraphs.append(f"Furthermore, {second_p.paper_title} notes that {additional_snippet} [2].")
+        def relevant_sentences(passage: RetrievalPassage) -> List[str]:
+            sentences = cls._split_sentences(passage.text)
+            if not query_terms:
+                return sentences
+            matched = []
+            for sentence in sentences:
+                sent_tokens = set(re.findall(r"[a-zA-Z0-9_-]+", sentence.lower()))
+                overlap_terms = sent_tokens & query_terms
+                if not overlap_terms:
+                    continue
+                if is_temporal_query and not temporal_cue_re.search(sentence):
+                    continue
+                matched.append(sentence)
+            return matched
+
+        def _escape_sentinels(text: str) -> str:
+            return text.replace("\u27e6", "\ue000").replace("\u27e7", "\ue001")
+
+        def _unescape_sentinels(text: str) -> str:
+            return text.replace("\ue000", "\u27e6").replace("\ue001", "\u27e7")
+
+        def append_source_sentences(passage: RetrievalPassage, idx: int, prefix: str = "") -> None:
+            for sentence in relevant_sentences(passage):
+                sentence = _escape_sentinels(re.sub(r"[.!?]+$", "", sentence).strip())
+                safe_prefix = _escape_sentinels(prefix) if prefix else ""
+                if safe_prefix:
+                    paragraphs.append(f"{safe_prefix}{sentence} \u27e6{idx}\u27e7.")
+                else:
+                    paragraphs.append(f"{sentence} \u27e6{idx}\u27e7.")
+
+        if mode == "comparison" and len({p.paper_id for p in primary_passages}) > 1:
+            grouped: dict[str, tuple[str, List[tuple[int, RetrievalPassage]]]] = {}
+            for idx, p in enumerate(primary_passages, start=1):
+                if p.paper_id not in grouped:
+                    grouped[p.paper_id] = (p.paper_title, [])
+                grouped[p.paper_id][1].append((idx, p))
+            for paper_title, items in grouped.values():
+                for idx, p in items:
+                    append_source_sentences(p, idx, prefix=f"{paper_title}: ")
+        else:
+            for idx, p in enumerate(primary_passages, start=1):
+                append_source_sentences(p, idx)
 
         raw_answer = "\n\n".join(paragraphs)
         verified_answer, citations = cls.verify_and_extract_citations(raw_answer, primary_passages)
+        verified_answer = _unescape_sentinels(verified_answer)
+        if not verified_answer:
+            return cls._abstention_response(
+                query,
+                safe_passages,
+                "The retrieved passages did not support any generated answer claims.",
+            )
         return verified_answer, False, citations
 
     @classmethod
@@ -265,12 +631,16 @@ class AssistantService:
             )
 
         # 2. Validate Selected Papers (must exist, belong to workspace, and be ready)
-        papers = db.execute(
-            select(Paper).where(
-                Paper.workspace_id == req.workspace_id,
-                Paper.id.in_(req.selected_paper_ids),
+        papers = (
+            db.execute(
+                select(Paper).where(
+                    Paper.workspace_id == req.workspace_id,
+                    Paper.id.in_(req.selected_paper_ids),
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
 
         found_ids = {p.id for p in papers}
         missing_ids = set(req.selected_paper_ids) - found_ids
@@ -321,6 +691,8 @@ class AssistantService:
         rewritten_query = cls.rewrite_query(req.query, recent_messages)
 
         # 5. Retrieve Evidence via retrieve_passages
+        from backend.app.services.retrieval_service import retrieve_passages
+
         t_ret_start = time.perf_counter()
         ret_req = RetrievalQueryRequest(
             workspace_id=req.workspace_id,
@@ -408,11 +780,15 @@ class AssistantService:
         db: Session,
         workspace_id: str,
     ) -> List[ConversationSummary]:
-        convs = db.execute(
-            select(Conversation)
-            .where(Conversation.workspace_id == workspace_id)
-            .order_by(desc(Conversation.updated_at))
-        ).scalars().all()
+        convs = (
+            db.execute(
+                select(Conversation)
+                .where(Conversation.workspace_id == workspace_id)
+                .order_by(desc(Conversation.updated_at))
+            )
+            .scalars()
+            .all()
+        )
 
         summaries = []
         for c in convs:
@@ -434,9 +810,7 @@ class AssistantService:
         db: Session,
         conversation_id: str,
     ) -> ConversationDetail:
-        c = db.execute(
-            select(Conversation).where(Conversation.id == conversation_id)
-        ).scalar_one_or_none()
+        c = db.execute(select(Conversation).where(Conversation.id == conversation_id)).scalar_one_or_none()
 
         if not c:
             raise AppException(
@@ -490,9 +864,7 @@ class AssistantService:
         db: Session,
         conversation_id: str,
     ) -> None:
-        c = db.execute(
-            select(Conversation).where(Conversation.id == conversation_id)
-        ).scalar_one_or_none()
+        c = db.execute(select(Conversation).where(Conversation.id == conversation_id)).scalar_one_or_none()
 
         if not c:
             raise AppException(
