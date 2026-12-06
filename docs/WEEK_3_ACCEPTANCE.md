@@ -3,7 +3,7 @@
 **Date:** 2026-11-21  
 **Checkpoint:** Milestone M1 & M2 Complete  
 **Branch:** `manav`  
-**Status:** ACCEPTED (Phase 5, Phase 6, and Independent SciCite Baselines)
+**Status:** ACCEPTED (Phase 5 Index Lifecycle, Phase 6 Algorithmic Retrieval Diagnostics, and Independent SciCite Baselines; Real Multi-Paper PDF Ingestion Gate OPEN)
 
 ---
 
@@ -11,7 +11,7 @@
 
 Week 3 delivers traceable semantic retrieval and verified machine learning baselines for ResearchMind AI:
 1. **Phase 5 (Index Lifecycle & Persistence):** Versioned FAISS `IndexFlatIP` dense indexes (384-dimensional normalized `all-MiniLM-L6-v2` embeddings) paired with `BM25Okapi` sparse inverted indexes. Atomic publishing protocol, crash-recovery rollback, deletion tombstones, and workspace isolation.
-2. **Phase 6 (Hybrid Retrieval & Evidence Diagnostics):** Dense top-30 + sparse top-30 with Reciprocal Rank Fusion ($k=60$). Candidate filtering ensures unselected workspace documents never starve selected document evidence. Reference sections excluded by default. Evidence inspection UI slice in `ResearchAssistantPage.tsx` with millisecond timing diagnostics. Comprehensive 35-fixture evaluation suite (calibration + held-out).
+2. **Phase 6 (Hybrid Retrieval & Evidence Diagnostics):** Dense top-30 + sparse top-30 with Reciprocal Rank Fusion ($k=60$). Candidate filtering ensures unselected workspace documents never starve selected document evidence. Reference sections excluded by default. Evidence inspection UI slice in `ResearchAssistantPage.tsx` with millisecond timing diagnostics. Comprehensive 35-fixture evaluation suite across calibration and held-out splits. Note: Algorithmic retrieval and fusion are validated via versioned synthetic corpus fixtures; acceptance on full real multi-paper production PDFs remains an open operational gate.
 3. **Independent SciCite Workstream:** Official dataset verification (8,243 train, 916 dev, 1,861 test), zero text leakage across splits, majority-class baseline, TF-IDF + LogisticRegression baseline (Macro-F1: 0.8045), and initial DistilBERT trial with verified checkpointing and interrupt/resume recovery. Test split kept completely untouched for Week 4.
 
 ---
