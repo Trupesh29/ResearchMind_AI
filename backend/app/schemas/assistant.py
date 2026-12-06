@@ -5,6 +5,7 @@ claim verification, calibrated abstention, and conversation history.
 """
 
 from typing import Any, Dict, List, Literal, Optional
+
 from pydantic import BaseModel, Field, model_validator
 
 from backend.app.schemas.retrieval import RetrievalPassage
