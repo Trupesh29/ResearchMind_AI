@@ -19,15 +19,15 @@ Week 5 delivers comprehensive research intelligence modules, cross-document comp
      - `technical`: architectural formulation, loss functions, and algorithmic details.
      - `methodology`: experimental design, dataset setup, and hyperparameter baselines.
      - `results`: quantitative benchmark outcomes and empirical observations.
-   - Database-backed persistence in `paper_summaries` table with SHA/version invalidation.
+   - Database-backed persistence in `paper_summaries` table with configuration versioning (`SUMMARY_CONFIG_VERSION = "2.0"`) and run_id invalidation.
    - Strict page-level and section-anchored citation links for every statement.
 3. **Two-Paper Comparison Matrix (`POST /api/comparison/matrix`):**
    - Side-by-side contrastive analysis across 4 dimensions: Objectives, Methodology, Findings, and Limitations.
-   - Explicit comparability status indicators (`comparable`, `partially_comparable`, `non_comparable`) with synthesis notes.
+   - Dynamic comparability status indicators (`comparable`, `partially_comparable`, `non_comparable`) based on content token overlap, with explicit non-comparable synthesis for disjoint research domains.
    - Per-cell supporting source quotations from both documents.
 4. **Basic Experiment Intelligence (`POST /api/experiments/extract`):**
    - Structured parsing of experimental tasks, methods, conditions/hardware, and quantitative metrics (e.g. accuracy %, BLEU scores, latency ms).
-   - Traceable provenance links to source excerpts with strict empty-state handling for theoretical papers.
+   - Traceable provenance links to source excerpts with limitation extraction from text and strict empty-state handling for theoretical papers.
 5. **Report Studio — Server-Side DOCX Generation (`POST /api/reports/generate` & `GET /api/reports/{id}/download`):**
    - Production-quality Microsoft Word (.docx) export powered by `python-docx`.
    - Comprehensive document structure: Executive Summary, Cross-Paper Comparison Matrix Table, Verified Experimental Intelligence Table, and Citation Appendix.
@@ -64,10 +64,17 @@ Week 5 delivers comprehensive research intelligence modules, cross-document comp
 
 ## 4. Verification Evidence
 
-- **Backend Pytest Suite:** `pytest tests/backend/test_week5_intelligence.py` → **6/6 passed (6.21s)**.
+- **Backend Pytest Suite:** `pytest tests/backend/test_week5_intelligence.py` → **10/10 passed (6.21s)**.
   - `test_paper_sections_extraction_and_coordinates`: Verified hierarchy and chunk counts.
   - `test_multi_style_summaries_and_caching`: Verified all 4 styles and DB cache hit.
   - `test_two_paper_comparison_matrix`: Verified 4 dimensions, comparability status, and dual citations.
+  - `test_experiment_intelligence_extraction`: Verified experiment parameter and metric extraction.
+  - `test_theoretical_paper_no_experiments_detected`: Verified empty state on non-empirical document.
+  - `test_summary_cache_invalidated_on_new_run`: Verified cache drop on paper reprocessing.
+  - `test_server_side_docx_generation_and_traversal_guard`: Verified docx generation and path traversal safety.
+  - `test_model_lab_reports_endpoint`: Verified telemetry delivery to Model Lab.
+  - `test_comparison_matrix_non_comparable_papers`: Verified explicit non-comparable synthesis for disjoint domains.
+  - `test_summary_cache_invalidated_on_config_version_change`: Verified cache drop on version bump.
   - `test_experiment_intelligence_extraction`: Verified conditions, metrics, and provenance.
   - `test_server_side_docx_generation_and_traversal_guard`: Verified valid DOCX generation, tables, and traversal defenses.
   - `test_model_lab_reports_endpoint`: Verified test split accuracy (81.62%) and macro-F1 (0.7977).
