@@ -47,7 +47,9 @@ class RetrievalPassage(BaseModel):
     )
     rank: int = Field(..., description="1-based output rank")
     dense_rank: int | None = Field(default=None, description="1-based rank in dense retrieval candidates")
-    dense_score: float | None = Field(default=None, description="Cosine/Inner-product similarity score from dense search")
+    dense_score: float | None = Field(
+        default=None, description="Cosine/Inner-product similarity score from dense search"
+    )
     sparse_rank: int | None = Field(default=None, description="1-based rank in BM25 sparse candidates")
     sparse_score: float | None = Field(default=None, description="BM25Okapi score from sparse search")
     index_version: int = Field(..., description="Version of the active embedding index used for retrieval")
