@@ -414,3 +414,41 @@ def test_chunk_rows_worker_metadata_and_token_cap_agreement():
         assert ch.tokenizer_name == meta["tokenizer"]
         assert ch.tokenizer_revision == meta["revision"]
         assert ch.token_count <= meta["max_sequence_limit"]
+
+
+def test_tokenizer_concurrent_initialization():
+    """Verify thread-safe singleton initialization of get_tokenizer under concurrent access."""
+    import concurrent.futures
+
+    from backend.app.services import chunking_service as cs
+
+    previous = cs._tokenizer_instance
+    try:
+        cs._tokenizer_instance = None
+        results = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+            futures = [executor.submit(cs.get_tokenizer) for _ in range(16)]
+            for f in concurrent.futures.as_completed(futures):
+                results.append(f.result())
+
+        assert len(results) == 16
+        first = results[0]
+        for res in results:
+            assert res is first
+        assert cs._tokenizer_instance is first
+    finally:
+        cs._tokenizer_instance = previous
+
+
+def test_tokenizer_proxy_behavior():
+    """Verify AutoTokenizer proxy falls back to transformers or gives clear error."""
+    from backend.app.services import chunking_service as cs
+
+    # Ensure proxy resolves valid attribute or method
+    assert hasattr(cs.AutoTokenizer, "from_pretrained")
+    tok = cs.AutoTokenizer.from_pretrained(
+        cs.TOKENIZER_MODEL_NAME,
+        revision=cs.TOKENIZER_REVISION,
+        local_files_only=True,
+    )
+    assert tok is not None
