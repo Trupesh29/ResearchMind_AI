@@ -59,9 +59,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
 
   // Workspaces and ready papers state
   const [workspaces, setWorkspaces] = useState<WorkspaceItem[]>([]);
-  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>(
-    () => localStorage.getItem("selected_workspace_id") || "",
-  );
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>("");
   const [readyPapers, setReadyPapers] = useState<PaperItem[]>([]);
   const [selectedPaperIds, setSelectedPaperIds] = useState<string[]>([]);
   const [isLoadingPapers, setIsLoadingPapers] = useState<boolean>(false);
@@ -97,6 +95,23 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
   // Race guard ref
   const activeReqIdRef = useRef<number>(0);
   const abortCtrlRef = useRef<AbortController | null>(null);
+  const isSubmittingQueryRef = useRef<boolean>(false);
+  const activeAssistantRequestRef = useRef<number>(0);
+  const workspaceGenerationRef = useRef<number>(0);
+  const conversationsRequestIdRef = useRef<number>(0);
+  const activeConversationIdRef = useRef<string | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    activeConversationIdRef.current = activeConversationId;
+  }, [activeConversationId]);
+
+  useEffect(() => {
+    const el = messagesContainerRef.current;
+    if (el && activeTab === "assistant") {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [chatMessages, isSubmittingQuery, activeTab]);
 
   // Load workspaces on mount
   useEffect(() => {
@@ -107,7 +122,10 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
         if (!isMounted) return;
         setWorkspaces(wsList);
         if (wsList.length > 0) {
-          const initialWsId = localStorage.getItem("selected_workspace_id") || wsList[0].id;
+          const initialWsId =
+            localStorage.getItem("researchmind_selected_workspace_id") ||
+            localStorage.getItem("selected_workspace_id") ||
+            wsList[0].id;
           const found = wsList.find((w) => w.id === initialWsId) || wsList[0];
           setSelectedWorkspaceId(found.id);
         }
@@ -124,13 +142,25 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
   useEffect(() => {
     if (!selectedWorkspaceId) return;
 
+    workspaceGenerationRef.current++;
+    const requestGeneration = workspaceGenerationRef.current;
+    activeAssistantRequestRef.current++;
+    if (abortCtrlRef.current) abortCtrlRef.current.abort();
+    activeReqIdRef.current++;
+    setIsSearchingRetrieval(false);
+    isSubmittingQueryRef.current = false;
+    setIsSubmittingQuery(false);
+
     // Invalidate stale search results upon workspace switch
     setPassages(null);
     setDiagnostics(null);
     setRetrievalError(null);
     setAssistantError(null);
+    setConversations([]);
     setChatMessages([]);
+    activeConversationIdRef.current = null;
     setActiveConversationId(null);
+    const convListReqId = ++conversationsRequestIdRef.current;
     setActiveEvidencePaper(null);
     setActiveEvidenceQuote(null);
     setActiveCitationId(null);
@@ -165,11 +195,23 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
     assistantApi
       .listConversations(selectedWorkspaceId)
       .then((convs) => {
-        if (!isMounted) return;
+        if (
+          !isMounted ||
+          workspaceGenerationRef.current !== requestGeneration ||
+          conversationsRequestIdRef.current !== convListReqId
+        ) {
+          return;
+        }
         setConversations(convs);
       })
       .catch((err) => {
-        if (!isMounted) return;
+        if (
+          !isMounted ||
+          workspaceGenerationRef.current !== requestGeneration ||
+          conversationsRequestIdRef.current !== convListReqId
+        ) {
+          return;
+        }
         console.error("Failed to load conversations", err);
         setConversations([]);
       });
@@ -219,9 +261,24 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
     }
   };
 
+  const handleWorkspaceChange = (workspaceId: string) => {
+    if (workspaceId === selectedWorkspaceId) return;
+    workspaceGenerationRef.current++;
+    activeAssistantRequestRef.current++;
+    isSubmittingQueryRef.current = false;
+    setIsSubmittingQuery(false);
+    setIsLoadingPapers(true);
+    setReadyPapers([]);
+    setSelectedPaperIds([]);
+    setConversations([]);
+    setSelectedWorkspaceId(workspaceId);
+  };
+
   // Assistant QA Submission
   const handleSubmitAssistantQuery = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (isSubmittingQueryRef.current || isSubmittingQuery) return;
+    if (isLoadingPapers) return;
     const cleanQuery = assistantQuery.trim();
     if (!cleanQuery) return;
     if (selectedPaperIds.length === 0) {
@@ -229,6 +286,17 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
       return;
     }
 
+    isSubmittingQueryRef.current = true;
+    const requestId = ++activeAssistantRequestRef.current;
+    const requestGeneration = workspaceGenerationRef.current;
+    const requestWorkspaceId = selectedWorkspaceId;
+    const requestConversationId = activeConversationId;
+    const requestPaperIds = [...selectedPaperIds];
+    const ownsSlot = () =>
+      activeAssistantRequestRef.current === requestId &&
+      workspaceGenerationRef.current === requestGeneration;
+    const ownsRequest = () =>
+      ownsSlot() && activeConversationIdRef.current === requestConversationId;
     setAssistantError(null);
     setIsSubmittingQuery(true);
 
@@ -244,17 +312,37 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
 
     try {
       const resp: ResearchAssistantResponse = await assistantApi.query({
-        workspace_id: selectedWorkspaceId,
+        workspace_id: requestWorkspaceId,
         query: cleanQuery,
-        selected_paper_ids: selectedPaperIds,
+        selected_paper_ids: requestPaperIds,
         mode: assistantMode,
-        conversation_id: activeConversationId || undefined,
+        conversation_id: requestConversationId || undefined,
       });
 
-      if (!activeConversationId) {
+      if (!ownsRequest()) return;
+      if (!requestConversationId) {
+        activeConversationIdRef.current = resp.conversation_id;
         setActiveConversationId(resp.conversation_id);
         // Refresh conversations list
-        assistantApi.listConversations(selectedWorkspaceId).then(setConversations);
+        const refreshConvReqId = ++conversationsRequestIdRef.current;
+        assistantApi
+          .listConversations(requestWorkspaceId)
+          .then((convs) => {
+            if (
+              workspaceGenerationRef.current === requestGeneration &&
+              conversationsRequestIdRef.current === refreshConvReqId
+            ) {
+              setConversations(convs);
+            }
+          })
+          .catch((err) => {
+            if (
+              workspaceGenerationRef.current === requestGeneration &&
+              conversationsRequestIdRef.current === refreshConvReqId
+            ) {
+              console.error("Failed to refresh conversations", err);
+            }
+          });
       }
 
       const assistantMsg: ChatMessage = {
@@ -275,13 +363,17 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
         handleCitationClick(resp.citations[0]);
       }
     } catch (err: any) {
+      if (!ownsRequest()) return;
       if (err instanceof ApiClientError) {
         setAssistantError(`${err.code}: ${err.message}`);
       } else {
         setAssistantError(err?.message || "Failed to query research assistant.");
       }
     } finally {
-      setIsSubmittingQuery(false);
+      if (ownsSlot()) {
+        isSubmittingQueryRef.current = false;
+        setIsSubmittingQuery(false);
+      }
     }
   };
 
@@ -316,6 +408,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
   const handleRetrievalSearch = useCallback(
     async (e?: React.FormEvent) => {
       if (e) e.preventDefault();
+      if (isLoadingPapers) return;
       const trimmedQuery = retrievalQuery.trim();
       if (!trimmedQuery) {
         setRetrievalError("Please enter a search query.");
@@ -366,7 +459,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
         }
       }
     },
-    [retrievalQuery, selectedWorkspaceId, selectedPaperIds, retrievalMode],
+    [retrievalQuery, selectedWorkspaceId, selectedPaperIds, retrievalMode, isLoadingPapers],
   );
 
   const handleOpenPdfModal = (paper: PaperItem, pageNumber: number) => {
@@ -439,8 +532,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
             </label>
             <select
               id="assistant-ws-select"
+              aria-label="Workspace"
               value={selectedWorkspaceId}
-              onChange={(e) => setSelectedWorkspaceId(e.target.value)}
+              onChange={(e) => handleWorkspaceChange(e.target.value)}
               style={{
                 fontSize: "13px",
                 padding: "6px 12px",
@@ -874,6 +968,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
               display: "flex",
               flexDirection: "column",
               height: "720px",
+              overflow: "hidden",
               border: "1px solid var(--hairline-strong, #d1d5db)",
             }}
           >
@@ -954,8 +1049,10 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
 
             {/* Messages Scroll Area */}
             <div
+              ref={messagesContainerRef}
               style={{
                 flex: 1,
+                minHeight: 0,
                 overflowY: "auto",
                 padding: "16px",
                 display: "flex",
@@ -991,6 +1088,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
 
                     {/* Message Bubble */}
                     <div
+                      data-testid={`chat-message-${msg.role}`}
                       style={{
                         maxWidth: "88%",
                         padding: "12px 16px",
@@ -1091,6 +1189,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
             <form
               onSubmit={handleSubmitAssistantQuery}
               style={{
+                flexShrink: 0,
                 padding: "12px 16px",
                 borderTop: "1px solid var(--hairline)",
                 background: "var(--surface)",
@@ -1128,7 +1227,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                   value={assistantQuery}
                   onChange={(e) => setAssistantQuery(e.target.value)}
                   placeholder="Ask a grounded question across selected papers..."
-                  disabled={isSubmittingQuery || selectedPaperIds.length === 0}
+                  disabled={isLoadingPapers || isSubmittingQuery || selectedPaperIds.length === 0}
                   style={{
                     flex: 1,
                     padding: "10px 14px",
@@ -1143,7 +1242,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                 <Button
                   variant="blue"
                   type="submit"
-                  disabled={isSubmittingQuery || !assistantQuery.trim() || selectedPaperIds.length === 0}
+                  disabled={isLoadingPapers || isSubmittingQuery || !assistantQuery.trim() || selectedPaperIds.length === 0}
                 >
                   <Send size={15} />
                   <span>Ask</span>
@@ -1222,7 +1321,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
               <option value="sparse">Sparse Only (BM25)</option>
             </select>
 
-            <Button variant="blue" type="submit" disabled={isSearchingRetrieval || selectedPaperIds.length === 0}>
+            <Button variant="blue" type="submit" disabled={isLoadingPapers || isSearchingRetrieval || selectedPaperIds.length === 0}>
               <Search size={16} />
               <span>{isSearchingRetrieval ? "Searching..." : "Retrieve Evidence"}</span>
             </Button>
@@ -1302,6 +1401,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                 passages.map((p) => (
                   <div
                     key={`${p.chunk_id}-${p.rank}`}
+                    data-testid="passage-card"
                     style={{
                       padding: "16px",
                       borderRadius: "var(--r-lg)",
