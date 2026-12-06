@@ -84,10 +84,18 @@ async function request<T>(
         throw new ApiClientError(errorData.error, res.status);
       }
 
+      const detailMessage =
+        errorData && typeof errorData.detail === "string"
+          ? errorData.detail
+          : null;
+
       throw new ApiClientError(
         {
           code: `HTTP_${res.status}`,
-          message: res.statusText || "An error occurred during the request.",
+          message:
+            detailMessage ||
+            res.statusText ||
+            "An error occurred during the request.",
         },
         res.status,
       );
