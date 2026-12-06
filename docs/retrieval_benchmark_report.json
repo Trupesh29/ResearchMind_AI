@@ -1,0 +1,87 @@
+{
+  "benchmark_version": "1.0.0",
+  "evaluation_type": "Synthetic Unit & Integration Diagnostic Benchmark",
+  "dataset_notes": "Corpus contains synthetic representative research passages for algorithm diagnostic verification; real multi-paper PDF ingestion acceptance remains an open production gate.",
+  "split": "calibration",
+  "date": "2026-11-22T05:36:19Z",
+  "hardware": "Local CPU (Intel/AMD x86_64, Windows)",
+  "models": {
+    "dense": "sentence-transformers/all-MiniLM-L6-v2 (pinned 1110a24)",
+    "sparse": "Okapi BM25 (k1=1.5, b=0.75)",
+    "fusion": "RRF (k=60)"
+  },
+  "results": {
+    "dense": {
+      "recall_at_5": 0.9333,
+      "mrr_at_10": 0.9,
+      "ndcg_at_10": 0.888,
+      "latency_ms": {
+        "cold_ms": 46.71,
+        "warm_mean_ms": 27.89,
+        "warm_p50_ms": 26.96,
+        "warm_p95_ms": 46.45,
+        "mean": 29.15,
+        "p50": 26.96,
+        "p95": 46.71
+      },
+      "unanswerable": {
+        "count": 5,
+        "max_score_mean": 0.1103,
+        "max_score_max": 0.184
+      },
+      "counts": {
+        "answerable": 15,
+        "unanswerable": 5,
+        "total": 20
+      }
+    },
+    "sparse": {
+      "recall_at_5": 0.9333,
+      "mrr_at_10": 0.9333,
+      "ndcg_at_10": 0.917,
+      "latency_ms": {
+        "cold_ms": 13.15,
+        "warm_mean_ms": 11.06,
+        "warm_p50_ms": 10.61,
+        "warm_p95_ms": 13.89,
+        "mean": 11.2,
+        "p50": 10.61,
+        "p95": 13.89
+      },
+      "unanswerable": {
+        "count": 5,
+        "max_score_mean": 4.4586,
+        "max_score_max": 8.0614
+      },
+      "counts": {
+        "answerable": 15,
+        "unanswerable": 5,
+        "total": 20
+      }
+    },
+    "hybrid": {
+      "recall_at_5": 0.9333,
+      "mrr_at_10": 0.9333,
+      "ndcg_at_10": 0.9144,
+      "latency_ms": {
+        "cold_ms": 37.88,
+        "warm_mean_ms": 35.86,
+        "warm_p50_ms": 32.52,
+        "warm_p95_ms": 56.87,
+        "mean": 36.0,
+        "p50": 32.52,
+        "p95": 56.87
+      },
+      "unanswerable": {
+        "count": 5,
+        "max_score_mean": 0.0327,
+        "max_score_max": 0.0328
+      },
+      "counts": {
+        "answerable": 15,
+        "unanswerable": 5,
+        "total": 20
+      }
+    }
+  }
+}
