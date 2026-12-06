@@ -1,0 +1,81 @@
+{
+  "workspace_id": "ef195672-a6f6-423e-9123-d996730ab849",
+  "total_time_seconds": 80.28,
+  "peak_tracemalloc_mb": 320.97,
+  "active_index": {
+    "version": 5,
+    "status": "active",
+    "dimension": 384,
+    "model_name": "sentence-transformers/all-MiniLM-L6-v2",
+    "model_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+    "total_chunks": 544
+  },
+  "papers": {
+    "sugita_2025_open_access": {
+      "paper_id": "e5560ccf-e52f-4d51-a555-236d11721524",
+      "filename": "c05115be-9c82-49b0-bdc7-525e7357e0f9.pdf",
+      "title": "The current state of open access",
+      "sha256": "a29a32a9a930b52037516bd4b5708a569b0e206c72bbb7973b0f79ace7e21b91",
+      "status": "ready",
+      "published_run_id": "07df6fdb-6945-466c-8bb8-d6c622d63b7e",
+      "chunk_count": 13,
+      "ingest_time_seconds": 44.06,
+      "worker_steps": 6
+    },
+    "cohan_2019_structural_scaffolds": {
+      "paper_id": "bd74cb5b-f4dd-4e3f-9f8b-7ec48d83833e",
+      "filename": "cohan_2019_structural_scaffolds.pdf",
+      "title": "Structural Scaffolds for Citation Intent Classification in Scientific Publications",
+      "sha256": "01a4727c45f7418c0135124f4ebe61dc13e4bfebba616cef1a43cde1cf56c32f",
+      "status": "ready",
+      "published_run_id": "631669f7-5768-4904-a73c-3e9f78d91675",
+      "chunk_count": 76,
+      "ingest_time_seconds": 4.58,
+      "worker_steps": 6
+    },
+    "karpukhin_2020_dpr": {
+      "paper_id": "8012e299-c07f-4d0c-9c80-80c97db65f76",
+      "filename": "karpukhin_2020_dpr.pdf",
+      "title": "Dense Passage Retrieval for Open-Domain Question Answering",
+      "sha256": "2abfc7991519be2b8ce30215905516fdb593218b7bf59e50ece0d8a088a7c4d5",
+      "status": "ready",
+      "published_run_id": "e070999c-b111-4432-bbc6-8bce0d81b5dd",
+      "chunk_count": 91,
+      "ingest_time_seconds": 4.66,
+      "worker_steps": 6
+    },
+    "raffel_2020_t5": {
+      "paper_id": "7cea4777-ec4f-41e0-acbc-1d64be191256",
+      "filename": "raffel_2020_t5.pdf",
+      "title": "Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer",
+      "sha256": "66cf9f77e46691853703eb6982dea337a53361d509fb99be719b5410c5467e41",
+      "status": "ready",
+      "published_run_id": "1c60db72-930a-4aa7-8f57-f08d225c218c",
+      "chunk_count": 362,
+      "ingest_time_seconds": 18.85,
+      "worker_steps": 6
+    },
+    "lee_2022_ten_tips": {
+      "paper_id": "260a55a4-0027-4e09-81c7-95c1066d4767",
+      "filename": "lee_2022_ten_tips.pdf",
+      "title": "Ten quick tips for deep learning in biology",
+      "sha256": "4f213ac79bfd0ef7f01431bae567a54c74ab9aa8d8f6ea62577517892d496380",
+      "status": "ready",
+      "published_run_id": "2d4d1e3c-a8df-401a-b446-ddc94c26ab8e",
+      "chunk_count": 131,
+      "ingest_time_seconds": 7.05,
+      "worker_steps": 6
+    },
+    "scanned_negative_control": {
+      "paper_id": "30bbe8a3-57e2-48c5-8646-b2b0bca7b9e1",
+      "filename": "scanned_unextractable_control.pdf",
+      "title": "Scanned Unextractable Control",
+      "sha256": "d1c8e80d98504e5b1b98202d86eaa874384ddd5241895ab0d51f54a38ecfceb7",
+      "status": "failed",
+      "error_message": "Document contains no selectable text (scanned or image-only PDF without OCR). OCR is not supported in Phase 3.",
+      "chunk_count": 0,
+      "time_seconds": 0.07,
+      "rejection_verified": true
+    }
+  }
+}
