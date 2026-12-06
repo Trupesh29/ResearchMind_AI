@@ -97,6 +97,9 @@ const mockModelLabReports = {
 describe("Week 5 Research Intelligence UI Suite", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(client.api, "listAllWorkspaces").mockResolvedValue([
+      { id: "ws-1", name: "Default WS", created_at: "2026-01-01" } as any,
+    ]);
     vi.spyOn(client.api, "listPapers").mockResolvedValue({
       items: [mockPaper],
       next_cursor: null,
