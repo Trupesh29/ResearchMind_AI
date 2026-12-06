@@ -8,18 +8,15 @@
 
 ResearchMind AI is designed to analyze academic research papers and technical documents locally with zero loss of provenance. Every factual claim is backed by page-level citations, coordinate-highlighted evidence, and strict abstention when the uploaded evidence does not support an answer.
 
-This repository represents **Week 1, Phase 2: Workspace Management and PDF Research Library** of the six-week development roadmap.
+This repository implements the **Six-Week Local MVP** of ResearchMind AI for evidence-first analysis of text-based PDFs.
 
-### Key Capabilities in Phase 1 & 2:
-- **FastAPI Backend:** Modular API architecture with standardized error envelopes (`API_SPEC.md §2.2`), request correlation IDs, CORS configuration, and structured logging.
-- **Relational Persistence (SQLite + Alembic):** Foundational P0 schema for `users`, `workspaces`, and `papers` with cascading foreign keys, uniqueness constraints, and SQLite WAL pragmas.
-- **Idempotent Local Identity:** Single-user local bootstrap seeding `local@researchmind.ai` without requiring authentication or exposing passwords.
-- **Workspace Management:** Full CRUD operations under `/api/workspaces` with trim/validation, per-user uniqueness, ownership isolation, and live document counts.
-- **PDF Research Library:** Multi-file drag & drop upload dropzone, streaming SHA-256 deduplication, PyMuPDF integrity verification, tripartite batch responses (`202 Accepted`), and live search filtering.
-- **Original Document Streaming:** HTTP Byte Range streaming (`200 OK`, `206 Partial Content`, `416 Range Not Satisfiable`) on `/api/papers/{id}/file` with safe content-disposition and no server path leakage.
-- **Apple Modern Design System (DESIGN.md):** Soft-raised surfaces, dual-shadow elevation, capsule pills, responsive navigation, embedded PDF viewer modal, accessible delete confirmation alertdialogs with focus trapping, and WCAG AA contrast compliance.
-- **React 19 + TypeScript + Vite Frontend:** Responsive AppShell with desktop sidebar, mobile drawer, topbar with live health checks, Landing, Dashboard, and Library views.
-- **ML Environment Verification:** Standalone smoke check verifying PyTorch (CPU/CUDA fallback), Sentence Transformers (`all-MiniLM-L6-v2`), and FAISS vector index querying.
+### Implemented MVP Capabilities (Weeks 1–6)
+- **FastAPI Backend & SQLite + Alembic:** Local single-user bootstrap (`local@researchmind.ai`), workspace CRUD, standardized error envelopes (`API_SPEC.md §2.2`), request correlation IDs, path-traversal guards, and 13 Alembic migrations.
+- **PDF Ingestion & Quality Center:** Multi-file upload (`%PDF-` magic-byte & PyMuPDF checks, SHA-256 deduplication, range streaming), database-backed worker with fencing tokens, section detection, token-bounded chunking (`all-MiniLM-L6-v2` tokenizer), and page-level quality flags.
+- **Paired Indexing & Hybrid Retrieval:** Versioned FAISS `IndexFlatIP` (384-dim L2-normalized `all-MiniLM-L6-v2`) + `BM25Okapi` snapshots with per-lookup SHA-256 verification, Reciprocal-Rank Fusion ($k=60$), and anti-starvation paper filtering.
+- **Grounded Research Assistant:** Split PDF/chat workspace (`ResearchAssistantPage.tsx`), untrusted source boundary formatting, extractive grounded answer synthesis, deterministic heuristic claim verification (citation marker, lexical overlap, phrase-bigram, signed numeric/unit, and polarity checks), and calibrated honest abstention.
+- **Research Intelligence, Report Studio & Model Lab:** Multi-style summaries with DB caching, two-paper comparison matrix with comparability warnings, basic experiment extraction, server-side DOCX export (`python-docx`), and Model Lab telemetry for SciCite baselines (`81.62%` test accuracy, `0.7977` macro-F1).
+- **Local Packaging & Offline Assets:** Single-command launcher (`scripts/start_local.ps1`) with `CpuProfile=single-thread` and `ModelAssetMode=cache_first` / `offline` / `online`, plus `scripts/prepare_models.py` for pinned asset verification.
 
 ---
 
@@ -92,17 +89,13 @@ npm install
 cd ..
 ```
 
-### 2. Start Servers
-In terminal 1 (Backend):
+### 2. Prepare / Verify Pinned Model Assets & Launch Locally
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/start_backend.ps1
-# Runs at http://127.0.0.1:8000 (OpenAPI docs at http://127.0.0.1:8000/docs)
-```
+# Verify pinned all-MiniLM-L6-v2 assets in local cache (no network):
+.venv\Scripts\python.exe -m scripts.prepare_models --verify-only
 
-In terminal 2 (Frontend):
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/start_frontend.ps1
-# Runs at http://127.0.0.1:5173
+# Single-command local launch (Frontend :5173 + Backend :8000):
+powershell -ExecutionPolicy Bypass -File scripts/start_local.ps1
 ```
 
 ---
@@ -111,39 +104,31 @@ powershell -ExecutionPolicy Bypass -File scripts/start_frontend.ps1
 
 ### 1. Run Automated Backend Tests
 ```bash
-.venv/Scripts/pytest -v
+.venv/Scripts/python.exe -m pytest -q
 ```
-*Result: 36 passed tests covering config, SQLite foreign key enforcement, table check constraints, Alembic schema drift prevention (with server default and type checks), populated database migration upgrade, cascade deletion, bootstrap idempotency, deep migration-aware ready checks, and error envelopes.*
 
-### 2. Run Python Linter & Formatter
+### 2. Run Python Linter
 ```bash
-.venv/Scripts/ruff check .
-.venv/Scripts/ruff format --check .
+.venv/Scripts/ruff.exe check --select F821,F811,F841,E9 backend tests scripts
 ```
-*Result: All checks passed with 0 errors and all files correctly formatted.*
 
-### 3. Run Frontend Automated Tests, Linter, Formatter & Build
+### 3. Run Frontend Automated Tests, Linter, Typecheck & Build
 ```bash
-cd frontend
-npm test
-npm run lint
-npm run format:check
-npm run typecheck
-npm run build
-cd ..
+npm --prefix frontend test -- --run
+npm --prefix frontend run lint
+npm --prefix frontend run typecheck
+npm --prefix frontend run build
 ```
-*Result: 9 tests passed across 3 test suites with Vitest, clean ESLint and Prettier checks, zero TypeScript errors, and production bundle generated.*
 
-### 4. Run Machine Learning & Vector Search Smoke Check
-```bash
-.venv/Scripts/python scripts/ml_smoke_check.py
+### 4. Run Live Browser & Acceptance Verification
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/run_browser_suite.ps1 -RequireWeek6 -BackendPort 51435 -FrontendPort 51436 -TimeoutSeconds 30
+.venv\Scripts\python.exe scripts\test_user_acceptance.py --paper-b data\candidate_corpus\cohan_2019_structural_scaffolds.pdf --paper-b-manifest data\candidate_corpus\manifest.json --tier3-evidence docs\real_corpus_retrieval_benchmark_tier3_independent.json
 ```
-*Result: Verifies PyTorch runtime, CPU fallback, SentenceTransformers `all-MiniLM-L6-v2` loading, (3, 384) embedding matrix generation, and FAISS `IndexFlatIP` top-k retrieval.*
 
 ---
 
-## Build Boundaries & Next Steps
+## Scope Boundaries & Known Limitations
 
-- **Completed in Phase 1:** Architecture foundation, models, migrations, local user bootstrap, system endpoints, design tokens, responsive app shell, ML smoke tests.
-- **Phase 2 (Immediate next phase):** Multi-file PDF upload with binary `%PDF-` validation, size limit checks, SHA-256 deduplication, original PDF streaming, and library CRUD lifecycle.
-- **Weeks 2–6:** Document chunking, hybrid retrieval, assistant Q&A, and SciCite Model Lab.
+- **Text-based PDFs only:** OCR for scanned PDFs, figure/chart understanding, automatic paper discovery, knowledge graphs, multi-user auth, and PDF/CSV report exports are post-MVP future work (`ROADMAP.md`).
+- **Claim verification (local offline MVP):** Without an external LLM judge API key or a pinned, evaluated local NLI cross-encoder, `AssistantService` uses extractive sentence synthesis plus deterministic heuristic checks (citation markers, lexical overlap, phrase bigrams, signed numeric/unit context, and term-level polarity). See `docs/WEEK_4_ACCEPTANCE.md` and `docs/RELEASE_WEEK_6.md`.
