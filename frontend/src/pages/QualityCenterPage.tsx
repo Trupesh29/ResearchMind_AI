@@ -738,7 +738,7 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
       {/* Reprocess Feedback Message */}
       {reprocessMsg && (
         <div
-          role="status"
+          role={reprocessMsg.type === "error" ? "alert" : "status"}
           style={{
             padding: "10px 16px",
             borderRadius: "var(--r-md)",
