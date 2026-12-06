@@ -22,14 +22,24 @@ import shutil
 import threading
 import time
 import uuid
+from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Generator
 
-import faiss
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None  # type: ignore[assignment]
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
+from backend.app.core.exceptions import (
+    CrashBoundaryException,
+    PublicationConflictError,
+    PublicationOwnershipLostError,
+    WorkerFencingViolation,
+)
 from backend.app.db.models import Chunk, EmbeddingIndex, IndexChunk, Paper, Workspace, utcnow_iso
 from backend.app.services.bm25_service import BM25Index
 from backend.app.services.embedding_service import (
@@ -46,28 +56,15 @@ from backend.app.services.embedding_service import (
 logger = logging.getLogger(__name__)
 
 
-class WorkerFencingViolation(Exception):
-    """Raised when an index publication or worker operation is attempted with an expired or superseded claim token."""
+def _get_faiss() -> Any:
+    try:
+        import faiss
 
-    pass
-
-
-class PublicationOwnershipLostError(WorkerFencingViolation):
-    """Raised when publication slot ownership is lost before promotion or commit."""
-
-    pass
-
-
-class PublicationConflictError(Exception):
-    """Raised when concurrent publication conflict occurs or final directory already exists."""
-
-    pass
-
-
-class CrashBoundaryException(Exception):
-    """Raised when an injected test crash boundary is triggered."""
-
-    pass
+        return faiss
+    except ImportError as exc:
+        raise RuntimeError(
+            "faiss-cpu is required for index operations. Install with: uv pip install -r backend/requirements-ml.txt"
+        ) from exc
 
 
 _WORKSPACE_PUBLICATION_LOCKS: dict[str, threading.Lock] = {}
@@ -463,55 +460,246 @@ def cleanup_stale_staging_directories(
     return removed
 
 
-def verify_index_artifacts_integrity(
+@dataclass(frozen=True)
+class _VerifiedIndexEntry:
+    """Immutable verified in-memory index artifacts with cryptographic SHA-256 digests."""
+
+    workspace_id: str
+    faiss_index: Any
+    all_vectors: Any
+    bm25_index: BM25Index
+    faiss_sha256: str
+    bm25_sha256: str
+    manifest_sha256: str
+    ntotal: int
+    corpus_size: int
+    manifest_chunk_count: int | None
+
+
+_INDEX_ARTIFACT_CACHE_MAX_ENTRIES = 16
+_index_artifact_cache: OrderedDict[tuple[str, str, int, str, str, str, str], _VerifiedIndexEntry] = OrderedDict()
+_workspace_cache_generation: dict[str, int] = {}
+_global_index_cache_generation = 0
+_index_artifact_cache_lock = threading.RLock()
+_index_artifact_inflight_locks: dict[tuple[str, str, int, str, str, str, str], list[Any]] = {}
+
+
+def clear_index_artifact_cache(workspace_id: str | None = None) -> None:
+    """Clear verified index artifact cache globally or for a single workspace, advancing generation fence."""
+    global _global_index_cache_generation
+    with _index_artifact_cache_lock:
+        if workspace_id is None:
+            _index_artifact_cache.clear()
+            _workspace_cache_generation.clear()
+            _global_index_cache_generation += 1
+        else:
+            _workspace_cache_generation[workspace_id] = _workspace_cache_generation.get(workspace_id, 0) + 1
+            stale_keys = [k for k, v in _index_artifact_cache.items() if v.workspace_id == workspace_id]
+            for k in stale_keys:
+                del _index_artifact_cache[k]
+
+
+def _load_bm25_artifact(data: bytes) -> BM25Index:
+    payload = json.loads(data.decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("BM25 artifact payload must be a JSON object.")
+
+    corpus_size = payload.get("corpus_size", 0)
+    doc_ids = payload.get("doc_ids", [])
+    paper_ids = payload.get("paper_ids", [])
+    doc_lengths = payload.get("doc_lengths", [])
+    idf = payload.get("idf", {})
+    inverted_index = payload.get("inverted_index", {})
+
+    if not isinstance(corpus_size, int) or isinstance(corpus_size, bool) or corpus_size < 0:
+        raise ValueError("BM25 artifact corpus_size must be a non-negative integer.")
+    if not (isinstance(doc_ids, list) and isinstance(paper_ids, list) and isinstance(doc_lengths, list)):
+        raise ValueError("BM25 artifact doc_ids, paper_ids, and doc_lengths must be lists.")
+    if len(doc_ids) != corpus_size or len(paper_ids) != corpus_size or len(doc_lengths) != corpus_size:
+        raise ValueError("BM25 artifact list lengths must match corpus_size.")
+    if not isinstance(idf, dict) or not isinstance(inverted_index, dict):
+        raise ValueError("BM25 artifact idf and inverted_index must be JSON objects.")
+
+    index = BM25Index(k1=payload.get("k1", 1.5), b=payload.get("b", 0.75))
+    index.corpus_size = corpus_size
+    index.avgdl = float(payload.get("avgdl", 0.0))
+    index.doc_ids = doc_ids
+    index.paper_ids = paper_ids
+    index.doc_lengths = doc_lengths
+    index.idf = idf
+    index.inverted_index = inverted_index
+    return index
+
+
+def load_and_verify_index_artifacts(
     index_record: EmbeddingIndex,
     db: Session | None = None,
-) -> bool:
-    """Validate that index artifacts exist on disk, match SHA-256 checksums, and match DB count.
+) -> _VerifiedIndexEntry | None:
+    """Validate index artifacts and return verified immutable FAISS + BM25 objects.
 
-    Fails closed on any corruption, missing artifact, or mismatch.
+    Supported Integrity Model:
+    - Verified immutable snapshot reuse: FAISS + BM25 objects are parsed once per
+      (workspace_id, index_id, version, paths, checksums) and reused from a bounded
+      thread-safe LRU cache (max 16 entries).
+    - Immediate cryptographic verification on every lookup: every call recomputes
+      SHA-256 digests of the on-disk FAISS, BM25, and manifest files and checks DB
+      IndexChunk count (when db is supplied) so arbitrary on-disk byte corruption,
+      file replacement, or deletion fails closed immediately even when size and mtime
+      are unchanged.
+    - Publication/rebuild race fencing: clear_index_artifact_cache(workspace_id)
+      advances a per-workspace generation counter so in-flight loads from an older
+      generation cannot populate the cache after a new index version is committed.
     """
+    with _index_artifact_cache_lock:
+        _workspace_cache_generation.setdefault(index_record.workspace_id, 0)
+        load_gen = (
+            _global_index_cache_generation,
+            _workspace_cache_generation[index_record.workspace_id],
+        )
+        cache_key = (
+            index_record.workspace_id,
+            index_record.id,
+            int(index_record.version),
+            index_record.faiss_path or "",
+            index_record.bm25_path or "",
+            index_record.manifest_path or "",
+            index_record.index_checksums_json or "",
+        )
+        cached = _index_artifact_cache.get(cache_key)
+
     if not index_record.faiss_path or not os.path.exists(index_record.faiss_path):
         logger.error(f"Active index {index_record.id} FAISS artifact missing on disk: {index_record.faiss_path}")
-        return False
+        return None
     if not index_record.bm25_path or not os.path.exists(index_record.bm25_path):
         logger.error(f"Active index {index_record.id} BM25 artifact missing on disk: {index_record.bm25_path}")
-        return False
+        return None
     if not index_record.manifest_path or not os.path.exists(index_record.manifest_path):
         logger.error(f"Active index {index_record.id} manifest missing on disk: {index_record.manifest_path}")
-        return False
+        return None
+
+    def _verify_cached_entry(
+        entry: _VerifiedIndexEntry,
+        load_gen: tuple[int, int],
+    ) -> _VerifiedIndexEntry | None:
+        try:
+            cur_faiss_sha = compute_file_sha256(index_record.faiss_path)
+            cur_bm25_sha = compute_file_sha256(index_record.bm25_path)
+            cur_manifest_sha = compute_file_sha256(index_record.manifest_path)
+        except OSError as exc:
+            logger.error(f"Failed to hash cached artifacts for index {index_record.id}: {exc}")
+            with _index_artifact_cache_lock:
+                _index_artifact_cache.pop(cache_key, None)
+            return None
+
+        if (
+            cur_faiss_sha == entry.faiss_sha256
+            and cur_bm25_sha == entry.bm25_sha256
+            and cur_manifest_sha == entry.manifest_sha256
+        ):
+            if db is not None:
+                db_chunk_count = db.query(IndexChunk).filter(IndexChunk.index_id == index_record.id).count()
+                if (
+                    entry.ntotal != db_chunk_count
+                    or entry.corpus_size != db_chunk_count
+                    or (entry.manifest_chunk_count is not None and entry.manifest_chunk_count != db_chunk_count)
+                ):
+                    with _index_artifact_cache_lock:
+                        _index_artifact_cache.pop(cache_key, None)
+                    return None
+            with _index_artifact_cache_lock:
+                current_gen = (
+                    _global_index_cache_generation,
+                    _workspace_cache_generation.get(index_record.workspace_id, 0),
+                )
+                if current_gen == load_gen and cache_key in _index_artifact_cache:
+                    _index_artifact_cache.move_to_end(cache_key)
+            return entry
+
+        logger.error(f"Active index {index_record.id} on-disk SHA-256 mismatch against verified snapshot!")
+        with _index_artifact_cache_lock:
+            _index_artifact_cache.pop(cache_key, None)
+        return None
+
+    if cached is not None:
+        return _verify_cached_entry(cached, load_gen)
+
+    # Per-key single-flight coordination: concurrent misses for the same cache_key
+    # share one disk load while different cache_keys load independently.
+    with _index_artifact_cache_lock:
+        inflight_entry = _index_artifact_inflight_locks.get(cache_key)
+        if inflight_entry is None:
+            inflight_entry = [threading.Lock(), 0]
+            _index_artifact_inflight_locks[cache_key] = inflight_entry
+        inflight_entry[1] += 1
+        key_lock: threading.Lock = inflight_entry[0]
+
+    try:
+        with key_lock:
+            with _index_artifact_cache_lock:
+                _workspace_cache_generation.setdefault(index_record.workspace_id, 0)
+                load_gen = (
+                    _global_index_cache_generation,
+                    _workspace_cache_generation[index_record.workspace_id],
+                )
+                cached = _index_artifact_cache.get(cache_key)
+            if cached is not None:
+                return _verify_cached_entry(cached, load_gen)
+            return _load_and_verify_uncached_index_artifacts(index_record, cache_key, load_gen, db=db)
+    finally:
+        with _index_artifact_cache_lock:
+            inflight_entry[1] -= 1
+            if inflight_entry[1] <= 0 and _index_artifact_inflight_locks.get(cache_key) is inflight_entry:
+                _index_artifact_inflight_locks.pop(cache_key, None)
+
+
+def _load_and_verify_uncached_index_artifacts(
+    index_record: EmbeddingIndex,
+    cache_key: tuple[str, str, int, str, str, str, str],
+    load_gen: tuple[int, int],
+    db: Session | None = None,
+) -> _VerifiedIndexEntry | None:
 
     manifest_data: dict[str, Any] = {}
     try:
-        with open(index_record.manifest_path, "r", encoding="utf-8") as f:
-            manifest_data = json.load(f)
+        manifest_bytes = Path(index_record.manifest_path).read_bytes()
+        actual_manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+        manifest_data = json.loads(manifest_bytes.decode("utf-8"))
         if manifest_data.get("workspace_id") != index_record.workspace_id:
             logger.error(
                 f"Active index {index_record.id} manifest workspace_id mismatch: "
                 f"{manifest_data.get('workspace_id')} != {index_record.workspace_id}"
             )
-            return False
+            return None
         if manifest_data.get("version") != index_record.version:
             logger.error(
                 f"Active index {index_record.id} manifest version mismatch: "
                 f"{manifest_data.get('version')} != {index_record.version}"
             )
-            return False
+            return None
         if manifest_data.get("model_name") != EMBEDDING_MODEL_NAME:
             logger.error(
                 f"Active index {index_record.id} manifest model_name mismatch: "
                 f"{manifest_data.get('model_name')} != {EMBEDDING_MODEL_NAME}"
             )
-            return False
+            return None
         if manifest_data.get("dimension") != EMBEDDING_DIMENSION:
             logger.error(
                 f"Active index {index_record.id} manifest dimension mismatch: "
                 f"{manifest_data.get('dimension')} != {EMBEDDING_DIMENSION}"
             )
-            return False
+            return None
     except Exception as exc:
         logger.error(f"Failed to read/verify manifest for index {index_record.id}: {exc}")
-        return False
+        return None
+
+    try:
+        faiss_bytes = Path(index_record.faiss_path).read_bytes()
+        bm25_bytes = Path(index_record.bm25_path).read_bytes()
+        actual_faiss_sha = hashlib.sha256(faiss_bytes).hexdigest()
+        actual_bm25_sha = hashlib.sha256(bm25_bytes).hexdigest()
+    except OSError as exc:
+        logger.error(f"Failed to hash index artifacts for index {index_record.id}: {exc}")
+        return None
 
     if index_record.index_checksums_json:
         try:
@@ -520,48 +708,77 @@ def verify_index_artifacts_integrity(
             exp_bm25 = checksums.get("bm25_sha256")
             exp_manifest = checksums.get("manifest_sha256")
 
-            if exp_faiss and compute_file_sha256(index_record.faiss_path) != exp_faiss:
+            if exp_faiss and actual_faiss_sha != exp_faiss:
                 logger.error(f"Active index {index_record.id} FAISS checksum mismatch!")
-                return False
-            if exp_bm25 and compute_file_sha256(index_record.bm25_path) != exp_bm25:
+                return None
+            if exp_bm25 and actual_bm25_sha != exp_bm25:
                 logger.error(f"Active index {index_record.id} BM25 checksum mismatch!")
-                return False
-            if exp_manifest and compute_file_sha256(index_record.manifest_path) != exp_manifest:
+                return None
+            if exp_manifest and actual_manifest_sha != exp_manifest:
                 logger.error(f"Active index {index_record.id} manifest checksum mismatch!")
-                return False
+                return None
         except Exception as exc:
             logger.error(f"Failed to verify checksums for index {index_record.id}: {exc}")
-            return False
+            return None
 
-    if db is not None:
-        try:
-            db_chunk_count = (
-                db.query(IndexChunk)
-                .filter(IndexChunk.index_id == index_record.id)
-                .count()
-            )
-            faiss_idx = faiss.read_index(index_record.faiss_path)
+    try:
+        if np is None:
+            raise RuntimeError("numpy is required to deserialize verified FAISS artifacts.")
+        faiss_idx = _get_faiss().deserialize_index(np.frombuffer(faiss_bytes, dtype=np.uint8))
+        bm25 = _load_bm25_artifact(bm25_bytes)
+        if db is not None:
+            db_chunk_count = db.query(IndexChunk).filter(IndexChunk.index_id == index_record.id).count()
             if faiss_idx.ntotal != db_chunk_count:
                 logger.error(
                     f"Active index {index_record.id} FAISS ntotal {faiss_idx.ntotal} != db_chunk_count {db_chunk_count}"
                 )
-                return False
-            bm25 = BM25Index.load(index_record.bm25_path)
+                return None
             if bm25.corpus_size != db_chunk_count:
                 logger.error(
                     f"Active index {index_record.id} BM25 corpus_size {bm25.corpus_size} != db_chunk_count {db_chunk_count}"
                 )
-                return False
+                return None
             if manifest_data.get("chunk_count") is not None and manifest_data.get("chunk_count") != db_chunk_count:
                 logger.error(
                     f"Active index {index_record.id} manifest chunk_count {manifest_data.get('chunk_count')} != db_chunk_count {db_chunk_count}"
                 )
-                return False
-        except Exception as exc:
-            logger.error(f"Active index {index_record.id} structure check failed: {exc}")
-            return False
+                return None
+        all_vectors = faiss_idx.reconstruct_n(0, faiss_idx.ntotal) if faiss_idx.ntotal > 0 else None
+    except Exception as exc:
+        logger.error(f"Active index {index_record.id} structure check failed: {exc}")
+        return None
 
-    return True
+    entry = _VerifiedIndexEntry(
+        workspace_id=index_record.workspace_id,
+        faiss_index=faiss_idx,
+        all_vectors=all_vectors,
+        bm25_index=bm25,
+        faiss_sha256=actual_faiss_sha,
+        bm25_sha256=actual_bm25_sha,
+        manifest_sha256=actual_manifest_sha,
+        ntotal=int(faiss_idx.ntotal),
+        corpus_size=int(bm25.corpus_size),
+        manifest_chunk_count=manifest_data.get("chunk_count"),
+    )
+    with _index_artifact_cache_lock:
+        current_gen = (
+            _global_index_cache_generation,
+            _workspace_cache_generation.get(index_record.workspace_id, 0),
+        )
+        if current_gen == load_gen:
+            _index_artifact_cache[cache_key] = entry
+            _index_artifact_cache.move_to_end(cache_key)
+            while len(_index_artifact_cache) > _INDEX_ARTIFACT_CACHE_MAX_ENTRIES:
+                _index_artifact_cache.popitem(last=False)
+    return entry
+
+
+def verify_index_artifacts_integrity(index_record: EmbeddingIndex, db: Session | None = None) -> bool:
+    """Validate that index artifacts exist on disk, match SHA-256 checksums, and match DB count.
+
+    Fails closed on any corruption, missing artifact, or mismatch.
+    """
+    return load_and_verify_index_artifacts(index_record, db=db) is not None
 
 
 def get_active_workspace_index(db: Session, workspace_id: str) -> EmbeddingIndex | None:
@@ -774,6 +991,7 @@ def build_and_publish_workspace_index(
             all_vectors = np.vstack([vec for _, vec in manifest_chunks_with_vecs]).astype(np.float32)
 
             # 5. Build FAISS FlatIP index
+            faiss = _get_faiss()
             faiss_index = faiss.IndexFlatIP(EMBEDDING_DIMENSION)
             faiss_index.add(all_vectors)
             faiss_file = staging_dir / "index.faiss"
@@ -822,7 +1040,7 @@ def build_and_publish_workspace_index(
             manifest_sha256 = compute_file_sha256(manifest_file)
 
             # 9. Reload and validate artifacts before commit (Fail-Closed Barrier)
-            reloaded_faiss = faiss.read_index(str(faiss_file))
+            reloaded_faiss = _get_faiss().read_index(str(faiss_file))
             if reloaded_faiss.ntotal != len(eligible_manifest):
                 raise RuntimeError(
                     f"FAISS artifact validation failed: reloaded ntotal {reloaded_faiss.ntotal} != {len(eligible_manifest)}"
@@ -1017,7 +1235,11 @@ def build_and_publish_workspace_index(
                         distinct_paper_ids = list({item["paper_id"] for item in eligible_manifest})
                         for p_id in distinct_paper_ids:
                             p = db.query(Paper).filter(Paper.id == p_id).first()
-                            if p and (p.current_run_id == p.published_run_id or not p.current_run_id or p.status == "processing"):
+                            if p and (
+                                p.current_run_id == p.published_run_id
+                                or not p.current_run_id
+                                or p.status == "processing"
+                            ):
                                 p.status = "ready"
                                 if p.current_run_id and not p.published_run_id:
                                     p.published_run_id = p.current_run_id
@@ -1044,6 +1266,7 @@ def build_and_publish_workspace_index(
                     db.commit()
                     committed = True
                     db.refresh(new_index)
+                    clear_index_artifact_cache(workspace_id)
 
                     if _crash_boundary == "after_commit":
                         raise CrashBoundaryException("Simulated crash after database commit")
@@ -1127,12 +1350,13 @@ def search_dense(
         return []
 
     # P5-R6: Artifact integrity & checksum verification (Fail-closed)
-    if not verify_index_artifacts_integrity(active_idx, db=db):
+    verified = load_and_verify_index_artifacts(active_idx, db=db)
+    if verified is None:
         logger.error(f"Integrity check failed for active index {active_idx.id}; returning empty results.")
         return []
 
-    # 1. Load active FAISS index
-    index = faiss.read_index(active_idx.faiss_path)
+    # 1. Reuse verified active FAISS index
+    index = verified.faiss_index
     if index.ntotal == 0:
         return []
 
@@ -1208,12 +1432,13 @@ def search_sparse(
         return []
 
     # P5-R6: Artifact integrity & checksum verification (Fail-closed)
-    if not verify_index_artifacts_integrity(active_idx, db=db):
+    verified = load_and_verify_index_artifacts(active_idx, db=db)
+    if verified is None:
         logger.error(f"Integrity check failed for active index {active_idx.id}; returning empty results.")
         return []
 
-    # 1. Load BM25 index
-    bm25 = BM25Index.load(active_idx.bm25_path)
+    # 1. Reuse verified BM25 index
+    bm25 = verified.bm25_index
     if bm25.corpus_size == 0:
         return []
 
