@@ -1,22 +1,24 @@
 # ResearchMind AI — Six-Week Local MVP Release & Sign-Off
 
+**Document status:** Historical engineering snapshot; the 2026-11-26 acceptance evidence is associated with release revision `a2f4517c5c73799af2d409f3c5b2da0354b59ca8` (`docs/user_acceptance_report.json` → `code_baseline.head_sha`). It does not establish acceptance of later source changes without a rerun.
 **Date:** 2026-11-21  
 **Release Checkpoint:** Final Six-Week Local MVP  
 **Branch:** `manav`  
-**Status:** FULLY ACCEPTED & VERIFIED (Weeks 1 through 6 Complete)
+**Status:** ACCEPTED LOCAL MVP RELEASE (Weeks 1 through 6 Core Capabilities Implemented; Tier 1, Tier 2, and Independent Tier 3 Real-Corpus Gates Passed)
+
 
 ---
 
 ## 1. Executive Summary
 
-ResearchMind AI is an enterprise-grade, locally executable scientific paper intelligence and synthesis system. Over a six-week progressive engineering roadmap, the system was developed, hardened, benchmarked, and verified:
+ResearchMind AI is a locally executable scientific paper intelligence and synthesis system. Over a six-week progressive engineering roadmap, the system was developed, hardened, benchmarked, and verified:
 
 1. **Week 1 (Core Foundation):** SQLite relational schema, FastAPI backend, paper file storage, chunk models, and basic workspace management.
 2. **Week 2 (Document Ingestion & Parsing):** PyMuPDF-based text and block extraction, bounding-box tracking, section boundary detection, quality evaluation, and Quality Center UI.
 3. **Week 3 (Hybrid Retrieval & Scientific ML Baselines):** Paired versioned indexes (`all-MiniLM-L6-v2` dense vectors via FAISS `IndexFlatIP` + sparse BM25Okapi), Reciprocal-Rank Fusion ($k=60$), anti-starvation candidate filtering, and SciCite classification dataset verification with baseline models.
-4. **Week 4 (Grounded Research Assistant & Classifier Acceptance):** Conversational assistant API with untrusted XML framing, claim-level citation verification, calibrated honest abstention on out-of-scope queries, side-by-side split workspace UI, and held-out test split evaluation (81.62% test accuracy, 0.7977 macro-F1).
+4. **Week 4 (Grounded Research Assistant & Classifier Acceptance):** Conversational assistant API with untrusted source filtering, claim-level citation verification, calibrated honest abstention on out-of-scope queries, side-by-side split workspace UI, and held-out test split evaluation (81.62% test accuracy, 0.7977 macro-F1).
 5. **Week 5 (Research Intelligence & Model Lab):** Multi-style summaries (Simple, Technical, Methodology, Results) with DB caching, two-paper comparison matrix with comparability guards, basic experiment intelligence extraction, server-side DOCX report generation (`python-docx`), and Model Lab dashboard.
-6. **Week 6 (Hardening, Packaging & Local Release):** Path traversal defenses, SQL injection prevention via ORM parameterization, WCAG 2.2 AA accessibility, memory budget validation (<= 4GB RAM), sub-100ms retrieval latency, 261 automated regression tests (100% pass), and single-command local deployment.
+6. **Week 6 (Hardening, Packaging & Local Release):** Path traversal defenses, SQL injection prevention via ORM parameterization, accessibility labels on interactive elements, low-footprint local execution design, sub-100ms warm retrieval latency, 290+ automated regression tests (100% pass), and single-command local deployment.
 
 ---
 
@@ -57,28 +59,64 @@ ResearchMind AI is an enterprise-grade, locally executable scientific paper inte
 
 ## 3. Comprehensive Verification Matrix
 
-### Automated Test Coverage (261 / 261 Tests Passing — 100%)
-- **Backend Unit & Integration Test Suite (`pytest`):** **190 tests passed, 0 failed** in 199.5s.
-  - Core database & migrations: 20 tests (`test_database.py`)
-  - Workspace management: 10 tests (`test_workspaces_api.py`)
-  - Paper ingestion & streaming: 15 tests (`test_papers_api.py`)
-  - Processing & multi-run fencing: 35 tests (`test_phase3_processing.py`, `test_phase4_processing.py`)
-  - Index publication & crash recovery: 39 tests (`test_phase5_indexing.py`)
-  - Hybrid retrieval & metrics: 14 tests (`test_phase6_retrieval.py`, `test_retrieval_metrics.py`)
-  - System health & readiness: 12 tests (`test_system_api.py`)
-  - Grounded Assistant: 5 tests (`test_week4_assistant.py`)
-  - Research Intelligence & DOCX Export: 6 tests (`test_week5_intelligence.py`)
+### Automated Test Coverage (429 Tests — 358 Current Backend + 71 Current Frontend)
+- **Backend Unit & Integration Test Suite (`.venv\Scripts\python.exe -m pytest -q`):** **358 passed, 0 failed, 197 warnings in 338.19s (0:05:38), exit code 0** (verified 2026-11-26, including 5 new tests in `test_runtime_profile_and_models.py` for CPU thread limits, worker inheritance, and model-asset modes).
+  - Acceptance gate tier & provenance contracts: 23 tests (`test_acceptance_gate.py`)
+  - Core database & check constraints: 20 tests (`test_database.py`)
+  - Workspace management & isolation: 10 tests (`test_workspaces_api.py`)
+  - Paper ingestion & range requests: 8 tests (`test_papers_api.py`)
+  - Processing & multi-run fencing: 21 tests (`test_phase3_processing.py`: 18, `test_phase4_processing.py`: 3)
+  - Token-safe chunking & proxy concurrency: 15 tests (`test_chunking.py`)
+  - Index publication, caching & crash recovery: 39 tests (`test_phase5_indexing.py`)
+  - Canonical worker fencing exception identity & handling: 2 tests (`test_worker_fencing_canonical.py`)
+  - Scoped hybrid retrieval & metrics: 13 tests (`test_phase6_retrieval.py`: 6, `test_retrieval_metrics.py`: 7)
+  - SciCite intent classification & baseline artifacts: 4 tests (`test_scicite_classification.py`)
+  - Sectioning & header/footer detection: 4 tests (`test_sectioning.py`)
+  - System health, migration & error envelope: 12 tests (`test_system_api.py`)
+  - Grounded Assistant, abstention & citations: 11 tests (`test_week4_assistant.py`)
+  - Research Intelligence & DOCX Export: 12 tests (`test_week5_intelligence.py`)
   - Security & request size limits: 22 tests (`test_phase2_fixes.py`)
-  - Dependency injection & bootstrap: 12 tests (`test_bootstrap.py`, `test_dependency_injection.py`)
-- **Frontend Test Suite (`vitest`):** **71 tests passed across 8 test files, 0 failed** in 32.6s.
+  - Dependency injection & bootstrap & config: 18 tests (`test_bootstrap.py`: 4, `test_config.py`: 7, `test_dependency_injection.py`: 7)
+  - Browser verification runner assertions: 93 tests (`test_browser_runner.py`, including bounded outer timeout cleanup & diagnostics regression test)
+  - Launcher startup & forced-teardown port release: 3 tests (`test_launcher_script.py`)
+  - Clean-install core & full-ML contracts: 15 tests (`test_clean_install_imports.py`)
+- **Frontend Test Suite (`npm --prefix frontend test -- --run`):** **71 tests passed across 8 test files, 0 failed** in `47.53s`, exit code `0` (verified 2026-11-26; historical baseline also 71/71 on 2026-11-21).
+- **Frontend Production Build (`npm --prefix frontend run build`):** **1,956 modules transformed**, built in `5.64s`, exit code `0` (verified 2026-11-26).
   - `src/test/navigation.test.tsx` (3 tests)
   - `src/test/api-status.test.tsx` (3 tests)
   - `src/test/mobile-nav.test.tsx` (3 tests)
-  - `src/test/routes.test.tsx` (16 tests)
+  - `src/test/routes.test.tsx` (18 tests)
   - `src/test/library.test.tsx` (16 tests)
   - `src/test/quality-center.test.tsx` (23 tests)
   - `src/test/assistant.test.tsx` (3 tests)
   - `src/test/intelligence.test.tsx` (2 tests)
+- **Historical Live Browser Acceptance Suite (`scripts/run_browser_suite.ps1 -RequireWeek6 -BackendPort 51335 -FrontendPort 51336 -TimeoutSeconds 30` using built-in `-CpuProfile single-thread` and `-ModelAssetMode offline` defaults):** **12/12 criteria passing (100%)**, exit code `0`, in Google Chrome across Desktop 1440px, Tablet 768px, and Mobile 375px viewports (recorded `2026-11-26T17:39:47Z` for release revision `a2f4517c5c73799af2d409f3c5b2da0354b59ca8`; `runtime_profile` recorded in `docs/browser_verification_summary.json`; historical prior 12/12 run recorded `2026-11-23T06:00:23Z`; screenshots in `artifacts/browser_verification/screenshots/`). The browser summary itself does not record a source revision; the revision is identified by the aligned acceptance report baseline. This is not acceptance of current source absent a rerun.
+  - All 9 real-user journeys verified: Workspace creation/switching (J1), visible upload to ready (J2), PDF viewer modal navigation (J3), selected-paper hybrid retrieval (J4), grounded assistant citations & honest abstention (J5), Explorer summaries & 2-paper comparison (J6), DOCX report generation & verified download (J7), Model Lab evaluation metrics (J8), and route history/refresh persistence (J9).
+  - All 7 operational recoveries verified: Backend offline alert and reconnection recovery (R1), workspace switching during delayed in-flight requests (R2), rapid repeated submissions boundary guard (R3), stale view non-existent resource graceful error envelope (R4), worker interruption & restart recovery (R5), refresh during active ingestion processing (R6), and corrupt/missing index error alert and recovery (R7).
+  - Summaries saved to `docs/browser_verification_summary.json` and `artifacts/browser_verification/browser_verification_summary.json`.
+
+- **API & Pipeline Integration Verification (`scripts/test_user_acceptance.py`):** **33 PASS, 0 FAIL, 0 BLOCKED, 0 NOT_RUN (Runner Scope: PASS, Overall Release: ACCEPTED).** Verified 2026-11-26T12:33:02Z.
+  - Tier 1 (Single-Paper Integration Pilot): PASS ✅
+  - Tier 2 (Two-Paper Operational Pilot): PASS ✅
+  - Tier 3 (Full Phase 6 Real Corpus Retrieval Acceptance): PASS ✅ (10/10 `validate_tier_3_evidence` criteria PASS via `docs/real_corpus_retrieval_benchmark_tier3_independent.json`, `evaluation_provenance='fresh_untouched_held_out'`, Hybrid Recall@5 `0.9062`, MRR@10 `0.8058`, nDCG@10 `0.8090`, governed `warm_query_ms.mean=87.25 ms <= 750.00 ms` under per-lookup SHA-256 cache verification)
+
+  - Behavioral checks vs Tier Bookkeeping: The accepted report records 33 dictionary entries: **29 independent behavioral integration checks** and **4 tier bookkeeping/status entries**. All 33 are PASS.
+  - Corpus: Paper A — real PDF "The current state of open access" (arXiv 2511.13754v1, 153 kB, 4 pages, SHA256 `a29a32a9…`, `real_research_paper`, `review_status="reviewed"`). Paper B — real PDF "Structural Scaffolds for Citation Intent Classification in Scientific Publications" (ACL Anthology N19-1361, SHA256 `01a4727c45…`, `real_research_paper`, `review_status="reviewed"`).
+  - Contracts verified: 384-dimensional finite unit-norm MiniLM (`all-MiniLM-L6-v2`, revision `1110a243`) embeddings, paired FAISS FlatIP (13 items, 384-dim) and BM25 (13 items) artifact loading with matching SQLite chunk IDs, PyMuPDF provenance of 13 chunks against original PDF page text, assistant citations grounded against source chunks (2 citations verified), calibrated honest abstention on out-of-domain query, DOCX report (25 paragraphs, 2 tables) generated and downloaded, stored path traversal HTTP 403 guard, and 8 input validation / deletion / sanitizer contracts.
+  - Fail-closed gate architecture: Enforces explicit required assertions per tier (23 for Tier 1, 27 for Tier 2). Missing, empty, NOT_RUN, BLOCKED, or unknown assertions cause tier evaluation to fail closed. Provenance reviews are strictly bound to file SHA-256 (`review_hash == sha256`); mismatched or missing hashes prevent qualification. Arbitrary `--paper-a` inputs dynamically derive page limits and require manifest evaluation questions to prevent false passes.
+  - Corpus manifest and persistent reports saved to `docs/user_acceptance_report.json` and `artifacts/acceptance_report.json`.
+  - Gate outcomes: No gate is blocked or unresolved in the accepted report. Tier 1, Tier 2, and Tier 3 all have status `PASS`; unresolved gates is `{}`.
+
+> [!NOTE]
+> **Verification Contracts & Separate Follow-Up Work:**
+> 1. **Accepted gate requirements:**
+>    - **Tier 1 (Single-Real-Paper Integration Pilot — PASS):** Verified against reviewed real paper `c05115be-9c82-49b0-bdc7-525e7357e0f9.pdf`.
+>    - **Tier 2 (Two-Real-Paper Operational Pilot — PASS):** Verified against two distinct reviewed real papers, including Cohan et al. as Paper B.
+>    - **Tier 3 (Full Phase 6 Retrieval Acceptance — PASS):** Verified the accepted independent evidence for five reviewed real documents and the frozen fresh held-out set.
+>    - **Overall Sign-Off:** `ACCEPTED`; the 33 report assertions are all PASS and 0 are BLOCKED or NOT_RUN.
+> 2. **Unresolved work, not an unresolved gate:** Future corpus expansion and additional benchmark revisions are separate release-work items and must not retroactively alter the accepted snapshot.
+> 2. **Clean-Install Contracts:** Both isolated core-only (`backend/requirements.txt`) and full-ML (`backend/requirements-ml.txt`) environments are verified via `test_clean_install_imports.py` and aligned with `backend/pyproject.toml` and `scripts/setup_dev.ps1`. Tokenizer and embedding loader paths execute controlled stubs without remote weight downloads.
+> 3. **Launcher Process Contract:** `scripts/start_local.ps1` provides dual-process launching. In `test_launcher_script.py`, the external `taskkill /T /F` teardown test verifies that forced process-tree termination frees ports within 5s; this timing guarantee does not cover the launcher's internal cleanup, graceful window close, or Ctrl+C path, which the test harness does not exercise.
 
 ---
 
@@ -115,24 +153,43 @@ ResearchMind AI is an enterprise-grade, locally executable scientific paper inte
    - All file streaming (`GET /api/papers/{id}/file`) and DOCX downloads (`GET /api/reports/{id}/download`) enforce canonical path resolution (`.resolve()`) and strict `.relative_to(BASE_DIR)` checks, preventing path escape (`../`).
 2. **SQL Injection Defenses:**
    - 100% of database interactions utilize SQLAlchemy 2.0 ORM expressions and parametrized `select()` constructs; zero raw concatenated string queries.
-3. **LLM Prompt Boundary Framing:**
-   - Document chunks are encased in strict untrusted XML tags (`<source id="...">...</source>`) with delimiter escaping, preventing adversarial prompt breakouts.
+3. **Untrusted Content Sanitization & Grounding:**
+   - Document chunks are filtered for prompt injection payloads before processing. Grounded answer generation strictly verifies claim sentences against source chunks, requiring lexical support, numeric consistency, and polarity agreement to prevent unsourced claims.
 4. **CORS & Network Isolation:**
    - CORS explicitly locked to configurable origins (`http://localhost:5173`, `http://127.0.0.1:5173`); unverified external origins rejected.
 5. **Memory & Hardware Constraints:**
-   - Fully operational on CPU-only local hardware within a 4GB RAM memory budget.
+   - Designed for local CPU execution with lazy module loading to minimize cold startup overhead and memory footprint.
 
 ---
 
 ## 6. Local Quick-Start Guide
 
-### Prerequisites
+### Prerequisites & Model Asset Preparation
 - Python 3.12+ (virtual environment at `.venv`)
 - Node.js 18+ and npm (inside `frontend/`)
-
-### Single-Command Launch
+- **Verify or prepare pinned model assets (`sentence-transformers/all-MiniLM-L6-v2` @ `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`):**
 ```powershell
+# Verify pinned model and tokenizer exist in local cache (no network):
+.venv\Scripts\python.exe -m scripts.prepare_models --verify-only
+
+# Download and verify pinned assets when network access is allowed:
+.venv\Scripts\python.exe -m scripts.prepare_models
+```
+
+### Single-Command Launch (Default Local CPU Profile)
+```powershell
+# Applies CpuProfile=single-thread (OPENBLAS_NUM_THREADS=1, OMP_NUM_THREADS=1)
+# and ModelAssetMode=cache_first (local cache first, zero remote checks when cached):
 powershell -ExecutionPolicy Bypass -File scripts/start_local.ps1
+
+# Strictly offline mode (fails with actionable error if pinned cache is missing):
+powershell -ExecutionPolicy Bypass -File scripts/start_local.ps1 -ModelAssetMode offline
+
+# Explicit online preparation mode (allows downloading pinned revision if missing):
+powershell -ExecutionPolicy Bypass -File scripts/start_local.ps1 -ModelAssetMode online
+
+# Custom CPU thread override (or set $env:OPENBLAS_NUM_THREADS / $env:OMP_NUM_THREADS before launch):
+powershell -ExecutionPolicy Bypass -File scripts/start_local.ps1 -CpuProfile custom
 ```
 
 ### Access Endpoints
@@ -145,12 +202,21 @@ powershell -ExecutionPolicy Bypass -File scripts/start_local.ps1
 
 ## 7. Final Acceptance Sign-Off
 
-All planned deliverables across all six weekly build phases are fully implemented, rigorously tested, verified, and accepted:
-- [x] Week 1: Core Foundation & Data Layer
-- [x] Week 2: Ingestion Engine & Quality Center
-- [x] Week 3: Paired Indexing, Hybrid Retrieval & SciCite Baselines
-- [x] Week 4: Grounded Research Assistant & Test Split Acceptance
-- [x] Week 5: Research Explorer, Comparison Matrix, DOCX Reports & Model Lab
-- [x] Week 6: Production Hardening, Full Regression, and Release Package
+All planned deliverables across all six weekly build phases have their core architecture implemented and unit/integration verified:
+- [x] Week 1: Core Foundation & Data Layer (Unit & integration verified)
+- [x] Week 2: Ingestion Engine & Quality Center (Unit & integration verified)
+- [x] Week 3: Paired Indexing, Hybrid Retrieval & SciCite Baselines (Unit and real-corpus Tier 1/Tier 2/Tier 3 gates verified; independent Tier 3 `fresh_untouched_held_out` passed all 10 criteria with `warm_query_ms.mean=87.25 ms <= 750.00 ms`)
+- [x] Week 4: Grounded Research Assistant & Test Split Acceptance (Unit & integration verified; held-out test split accepted)
+- [x] Week 5: Research Explorer, Comparison Matrix, DOCX Reports & Model Lab (Unit & integration verified)
+- [x] Week 6: Production Hardening, Launcher & Full Regression (Unit & integration verified; clean-install decoupled)
 
-**Sign-off:** Six-Week Local MVP Complete.
+**Historical sign-off:** The six-week local MVP acceptance snapshot is associated with release revision `a2f4517c5c73799af2d409f3c5b2da0354b59ca8`. Its recorded evidence includes the backend regression suite (`358 passed, 0 failed, 197 warnings in 338.19s`), frontend Vitest (`71/71`), production build (`5.64s`), live Chrome browser acceptance (`12/12` at `2026-11-26T17:39:47Z`), Tier 1, Tier 2, and independent Tier 3 real-paper gates (`33 PASS, 0 FAIL, 0 BLOCKED`), and governed warm-query latency (`87.25 ms` mean, `<= 750.00 ms`) under per-lookup SHA-256 index verification. These historical results do not assert that the current source tree has passed; acceptance of later changes requires rerunning the applicable checks. Historical `2026-11-21` frontend and `2026-11-23T06:00:23Z` browser records remain preserved.
+
+### Current Working Tree Verification (2026-12-07)
+- **Backend pytest suite:** `.venv\Scripts\python.exe -m pytest -q` -> **392 passed, 2 deselected** (opt-in `clean_install` tests excluded by default `addopts`), `202 warnings`, exit code `0`.
+- **Frontend Vitest suite:** `npm --prefix frontend test -- --run` -> **8/8 files, 72/72 tests passed**, exit code `0`.
+- **Frontend static checks & build:** `npm --prefix frontend run lint` (`0` errors), `npm --prefix frontend run typecheck` (`tsc --noEmit`, `0` errors), `npm --prefix frontend run build` (`vite build`, `5.83s`), exit code `0`.
+- **Live Chrome browser acceptance (`-RequireWeek6`):** `powershell -ExecutionPolicy Bypass -File scripts/run_browser_suite.ps1 -RequireWeek6 -BackendPort 51435 -FrontendPort 51436 -TimeoutSeconds 30` -> **12/12 criteria PASS**, exit code `0` (`docs/browser_verification_summary.json`).
+- **Ruff targeted check:** `.venv\Scripts\ruff.exe check --select F821,F841,E9 backend tests scripts` -> `0` issues in `backend/` and `tests/`; 1 pre-existing `F841` in `scripts/ingest_real_corpus.py:273`.
+- **CodeRabbit CLI review:** `coderabbit review --agent --uncommitted --include-untracked` failed with `con_err: webSocket connection failed` (not completed).
+- **Grounded Assistant Verification Scope:** With `GENERATOR_PROVIDER="mock"` and no local NLI cross-encoder model installed, `AssistantService` uses offline extractive synthesis and deterministic heuristic claim verification (citation marker, lexical overlap, phrase-bigram, signed numeric/unit context, and term-level polarity checks), rather than an NLI/LLM semantic judge.
