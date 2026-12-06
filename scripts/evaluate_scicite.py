@@ -17,7 +17,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from backend.app.services.scicite_service import CLASSES, MajorityClassifier
+from backend.app.services.scicite_service import CLASSES
 
 DATASET_DIR = PROJECT_ROOT / "data" / "models" / "scicite" / "dataset" / "scicite"
 MODELS_DIR = PROJECT_ROOT / "data" / "models" / "scicite"
@@ -82,6 +82,11 @@ def main() -> int:
         if not artifact_path.exists():
             print(f"[ERROR] Artifact not found at {artifact_path}. Run scripts/train_scicite_baselines.py first.")
             return 1
+        from backend.app.services.scicite_service import MajorityClassifier
+
+        # Import explicitly before unpickling; no __main__ binding is needed because the
+        # training script imports the class from backend.app.services.scicite_service.
+        _ = MajorityClassifier
         clf = joblib.load(artifact_path)
         preds = clf.predict(texts)
         model_name = "Majority-Class Baseline"
@@ -121,7 +126,6 @@ def main() -> int:
         model.load_state_dict(checkpoint["model_state_dict"])
         model.eval()
 
-        label_to_id = {c: i for i, c in enumerate(CLASSES)}
         id_to_label = {i: c for i, c in enumerate(CLASSES)}
 
         batch_size = 32
