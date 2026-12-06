@@ -16,8 +16,11 @@ import os
 import time
 from typing import Any
 
-import faiss
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None  # type: ignore[assignment]
+
 from sqlalchemy.orm import Session
 from starlette import status
 
@@ -30,7 +33,6 @@ from backend.app.schemas.retrieval import (
     RetrievalQueryRequest,
     RetrievalTimings,
 )
-from backend.app.services.bm25_service import BM25Index
 from backend.app.services.embedding_service import (
     EMBEDDING_MODEL_NAME,
     EMBEDDING_MODEL_REVISION,
@@ -38,7 +40,7 @@ from backend.app.services.embedding_service import (
 )
 from backend.app.services.index_service import (
     get_active_workspace_index,
-    verify_index_artifacts_integrity,
+    load_and_verify_index_artifacts,
 )
 
 logger = logging.getLogger(__name__)
@@ -48,16 +50,15 @@ def retrieve_passages(
     db: Session,
     user_id: str,
     request: RetrievalQueryRequest,
+    *,
+    timings_out: dict[str, float] | None = None,
 ) -> RetrievalQueryData:
     """Execute scoped hybrid, dense, or sparse retrieval over explicitly selected papers."""
     t_start = time.perf_counter()
 
     # 1. Workspace ownership verification
-    workspace = (
-        db.query(Workspace)
-        .filter(Workspace.id == request.workspace_id, Workspace.user_id == user_id)
-        .first()
-    )
+    t_db0 = time.perf_counter()
+    workspace = db.query(Workspace).filter(Workspace.id == request.workspace_id, Workspace.user_id == user_id).first()
     if not workspace:
         raise AppException(
             ErrorCode.NOT_FOUND,
@@ -144,15 +145,19 @@ def retrieve_passages(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
-    if not verify_index_artifacts_integrity(active_idx, db=db):
+    t_int0 = time.perf_counter()
+    verified_artifacts = load_and_verify_index_artifacts(active_idx, db=db)
+    if verified_artifacts is None:
         raise AppException(
             ErrorCode.INTERNAL_ERROR,
             "Active index failed artifact integrity or checksum verification.",
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
+    integrity_ms = (time.perf_counter() - t_int0) * 1000.0
 
     # 4. Resolve eligible chunks for selected papers (Anti-starvation & Reference exclusion)
     # Exclude reference chunks (is_excluded == 1) and soft-deleted chunks (is_deleted == 1)
+    t_elig0 = time.perf_counter()
     eligible_rows = (
         db.query(IndexChunk, Chunk, Paper)
         .join(Chunk, Chunk.id == IndexChunk.chunk_id)
@@ -167,10 +172,24 @@ def retrieve_passages(
         )
         .all()
     )
+    db_eligibility_ms = ((t_int0 - t_db0) + (time.perf_counter() - t_elig0)) * 1000.0
 
     total_eligible = len(eligible_rows)
     if total_eligible == 0:
         total_ms = (time.perf_counter() - t_start) * 1000
+        if timings_out is not None:
+            timings_out.clear()
+            timings_out.update(
+                {
+                    "integrity_ms": integrity_ms,
+                    "db_eligibility_ms": db_eligibility_ms,
+                    "query_encoding_ms": 0.0,
+                    "faiss_load_and_reconstruct_ms": 0.0,
+                    "bm25_load_and_search_ms": 0.0,
+                    "fusion_and_response_ms": 0.0,
+                    "total_ms": round(total_ms, 2),
+                }
+            )
         return RetrievalQueryData(
             query=request.query,
             workspace_id=request.workspace_id,
@@ -206,20 +225,32 @@ def retrieve_passages(
 
     dense_candidates: list[tuple[int, float]] = []
     dense_ms = 0.0
+    query_encoding_ms = 0.0
+    faiss_load_and_reconstruct_ms = 0.0
 
     # 5. Filtered Dense Retrieval (FAISS FlatIP)
     if request.mode in ("hybrid", "dense"):
         t_dense0 = time.perf_counter()
         try:
+            if np is None:
+                raise RuntimeError(
+                    "numpy is required for dense vector retrieval. Install with: uv pip install -r backend/requirements-ml.txt"
+                )
+            t_enc0 = time.perf_counter()
             model = get_embedding_model()
             q_vec = model.encode(
                 [request.query],
                 convert_to_numpy=True,
                 normalize_embeddings=True,
             ).astype(np.float32)
+            query_encoding_ms = (time.perf_counter() - t_enc0) * 1000.0
 
-            faiss_index = faiss.read_index(active_idx.faiss_path)
-            all_vectors = faiss_index.reconstruct_n(0, faiss_index.ntotal)
+            t_faiss0 = time.perf_counter()
+            all_vectors = verified_artifacts.all_vectors
+            if all_vectors is None:
+                all_vectors = verified_artifacts.faiss_index.reconstruct_n(
+                    0, verified_artifacts.faiss_index.ntotal
+                )
             sub_vectors = all_vectors[eligible_faiss_ids]
 
             sims = np.dot(sub_vectors, q_vec.T).squeeze()
@@ -229,6 +260,7 @@ def retrieve_passages(
             candidate_pairs = list(zip(eligible_faiss_ids, [float(s) for s in sims]))
             candidate_pairs.sort(key=lambda x: (-x[1], x[0]))
             dense_candidates = candidate_pairs[:30]
+            faiss_load_and_reconstruct_ms = (time.perf_counter() - t_faiss0) * 1000.0
         except Exception as exc:
             logger.error(f"Error during dense retrieval: {exc}", exc_info=True)
             raise AppException(
@@ -245,7 +277,7 @@ def retrieve_passages(
     if request.mode in ("hybrid", "sparse"):
         t_sparse0 = time.perf_counter()
         try:
-            bm25 = BM25Index.load(active_idx.bm25_path)
+            bm25 = verified_artifacts.bm25_index
             sparse_hits = bm25.search(
                 request.query,
                 top_k=30,
@@ -389,10 +421,24 @@ def retrieve_passages(
         mode=request.mode,
     )
 
-    return RetrievalQueryData(
+    result = RetrievalQueryData(
         query=request.query,
         workspace_id=request.workspace_id,
         selected_paper_ids=selected_ids,
         passages=passages,
         diagnostics=diagnostics,
     )
+    if timings_out is not None:
+        timings_out.clear()
+        timings_out.update(
+            {
+                "integrity_ms": integrity_ms,
+                "db_eligibility_ms": db_eligibility_ms,
+                "query_encoding_ms": query_encoding_ms,
+                "faiss_load_and_reconstruct_ms": faiss_load_and_reconstruct_ms,
+                "bm25_load_and_search_ms": sparse_ms,
+                "fusion_and_response_ms": (time.perf_counter() - t_fusion0) * 1000.0,
+                "total_ms": (time.perf_counter() - t_start) * 1000.0,
+            }
+        )
+    return result
