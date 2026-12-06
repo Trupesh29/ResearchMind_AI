@@ -11,15 +11,14 @@ Performs bounded fine-tuning trial on SciCite dataset:
 """
 
 import argparse
+import ctypes
 import json
-import os
 import random
 import sys
 import time
+from ctypes import wintypes
 from pathlib import Path
 
-import ctypes
-from ctypes import wintypes
 import numpy as np
 import torch
 from sklearn.metrics import (
@@ -53,6 +52,7 @@ def set_seed(seed: int = 42):
 
 def get_process_memory_mb() -> float:
     try:
+
         class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
             _fields_ = [
                 ("cb", wintypes.DWORD),
@@ -202,7 +202,7 @@ def main() -> int:
     raw_token_counts = [len(tokenizer.encode(t, truncation=False)) for t in train_texts]
     truncated_count = sum(1 for c in raw_token_counts if c > 128)
     truncation_rate = round(truncated_count / len(train_texts), 4)
-    print(f"  - Max sequence length: 128")
+    print("  - Max sequence length: 128")
     print(f"  - Truncated samples: {truncated_count}/{len(train_texts)} ({truncation_rate * 100:.2f}%)")
 
     train_dataset = SciCiteDataset(train_texts, train_labels, tokenizer, max_length=128)
@@ -258,23 +258,30 @@ def main() -> int:
 
             if step % 10 == 0 or step == len(train_loader):
                 rss_now = get_process_memory_mb()
-                training_curves.append({
-                    "step": step,
-                    "loss": round(loss.item(), 4),
-                    "memory_rss_mb": rss_now,
-                })
-                print(f"  Epoch {epoch+1} | Step {step}/{len(train_loader)} | Loss: {loss.item():.4f} | RSS: {rss_now} MB")
+                training_curves.append(
+                    {
+                        "step": step,
+                        "loss": round(loss.item(), 4),
+                        "memory_rss_mb": rss_now,
+                    }
+                )
+                print(
+                    f"  Epoch {epoch + 1} | Step {step}/{len(train_loader)} | Loss: {loss.item():.4f} | RSS: {rss_now} MB"
+                )
 
             # Save checkpoint midway
             if step == 15 and not args.resume:
                 print(f"\n  [Checkpointing at step {step}] => {CHECKPOINT_PATH}")
-                torch.save({
-                    "step": step,
-                    "epoch": epoch,
-                    "model_state_dict": model.state_dict(),
-                    "optimizer_state_dict": optimizer.state_dict(),
-                    "loss": loss.item(),
-                }, CHECKPOINT_PATH)
+                torch.save(
+                    {
+                        "step": step,
+                        "epoch": epoch,
+                        "model_state_dict": model.state_dict(),
+                        "optimizer_state_dict": optimizer.state_dict(),
+                        "loss": loss.item(),
+                    },
+                    CHECKPOINT_PATH,
+                )
 
                 if args.simulate_interrupt:
                     print("  [SIMULATED INTERRUPTION] Stopping training as requested to verify recovery.")
@@ -293,18 +300,21 @@ def main() -> int:
 
     # 6. Save Model Artifact
     print(f"\n[4/5] Saving fine-tuned trial artifact to {FINAL_MODEL_PATH}...")
-    torch.save({
-        "model_state_dict": model.state_dict(),
-        "classes": CLASSES,
-        "label_to_id": LABEL_TO_ID,
-        "config": {
-            "model_type": "distilbert-base-uncased",
-            "seed": args.seed,
-            "max_length": 128,
-            "lr": args.lr,
-            "batch_size": args.batch_size,
+    torch.save(
+        {
+            "model_state_dict": model.state_dict(),
+            "classes": CLASSES,
+            "label_to_id": LABEL_TO_ID,
+            "config": {
+                "model_type": "distilbert-base-uncased",
+                "seed": args.seed,
+                "max_length": 128,
+                "lr": args.lr,
+                "batch_size": args.batch_size,
+            },
         },
-    }, FINAL_MODEL_PATH)
+        FINAL_MODEL_PATH,
+    )
 
     total_duration_s = round(time.perf_counter() - start_time, 2)
 
