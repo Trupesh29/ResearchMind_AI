@@ -6,6 +6,10 @@ short database transactions, and isolated extraction handling.
 
 from __future__ import annotations
 
+from backend.app.core.runtime_profile import apply_cpu_thread_limits
+
+apply_cpu_thread_limits()
+
 import datetime
 import json
 import logging
@@ -22,20 +26,14 @@ from sqlalchemy import case, update
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
+from backend.app.core.exceptions import (
+    PublicationConflictError,
+    WorkerFencingViolation,
+)
 from backend.app.db.models import Chunk, Page, Paper, ProcessingJob, Section, utcnow_iso
 from backend.app.db.session import get_session_factory
-from backend.app.services import (
-    chunking_service,
-    embedding_service,
-    extraction_service,
-    index_service,
-    sectioning_service,
-)
 
 logger = logging.getLogger("worker.engine")
-
-
-WorkerFencingViolation = index_service.WorkerFencingViolation
 
 
 def sanitize_error_message(err: Exception | str, storage_path: str | None = None) -> str:
@@ -69,6 +67,13 @@ def sanitize_error_message(err: Exception | str, storage_path: str | None = None
         return f"Worker lease expired after {lease_match.group(1)}s."
     if "lease expired" in low:
         return "Worker lease expired."
+    if "requirements-ml.txt" in low:
+        ml_indicators = ("required", "install with", "install -r", "missing", "no module", "cannot import")
+        if any(ind in low for ind in ml_indicators) and not any(
+            leak in low for leak in ("token=", "bearer ", "password", "secret", "f:/", "c:/", "failed at")
+        ):
+            return "Missing required machine learning dependencies. Install with: uv pip install -r backend/requirements-ml.txt"
+        return "An error occurred during document processing."
 
     # Return safe generic fallback for unknown exceptions instead of leaking arbitrary paths or tokens
     return "An error occurred during document processing."
@@ -455,6 +460,8 @@ class WorkerEngine:
 
     def _handle_extracting_stage(self, info: dict[str, Any]) -> None:
         """Extract pages, blocks, metadata provenance, and quality indicators."""
+        from backend.app.services import extraction_service
+
         job_id = info["job_id"]
         paper_id = info["paper_id"]
         token = info["claim_token"]
@@ -606,6 +613,8 @@ class WorkerEngine:
 
     def _handle_sectioning_stage(self, info: dict[str, Any]) -> None:
         """Perform conservative cleaning and section boundary detection."""
+        from backend.app.services import sectioning_service
+
         job_id = info["job_id"]
         paper_id = info["paper_id"]
         token = info["claim_token"]
@@ -754,6 +763,8 @@ class WorkerEngine:
 
     def _handle_chunking_stage(self, info: dict[str, Any]) -> None:
         """Perform token-safe sentence-aware chunking with MiniLM tokenizer."""
+        from backend.app.services import chunking_service, sectioning_service
+
         job_id = info["job_id"]
         paper_id = info["paper_id"]
         token = info["claim_token"]
@@ -921,6 +932,8 @@ class WorkerEngine:
 
     def _handle_embedding_stage(self, info: dict[str, Any]) -> None:
         """Compute and persist L2-normalized MiniLM embeddings for accepted chunks."""
+        from backend.app.services import embedding_service
+
         job_id = info["job_id"]
         paper_id = info["paper_id"]
         token = info["claim_token"]
@@ -1052,6 +1065,8 @@ class WorkerEngine:
 
     def _handle_indexing_stage(self, info: dict[str, Any]) -> None:
         """Build and atomically publish paired FAISS and BM25 index artifacts for the workspace."""
+        from backend.app.services import index_service
+
         job_id = info["job_id"]
         paper_id = info["paper_id"]
         token = info["claim_token"]
@@ -1105,6 +1120,9 @@ class WorkerEngine:
         except WorkerFencingViolation:
             logger.warning(f"Indexing job {job_id} encountered WorkerFencingViolation; dropping publication.")
             return
+        except PublicationConflictError as exc:
+            logger.warning(f"Indexing job {job_id} encountered an independent publication conflict: {exc}")
+            indexing_error = "Workspace index publication conflict; the active index was not changed."
         except Exception as exc:
             indexing_error = sanitize_error_message(exc, storage_path=storage_path)
         finally:
