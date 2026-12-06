@@ -419,7 +419,9 @@ class Conversation(Base):
     )
 
     workspace: Mapped["Workspace"] = relationship("Workspace")
-    messages: Mapped[list["Message"]] = relationship("Message", back_populates="conversation", cascade="all, delete-orphan", order_by="Message.created_at")
+    messages: Mapped[list["Message"]] = relationship(
+        "Message", back_populates="conversation", cascade="all, delete-orphan", order_by="Message.created_at"
+    )
 
     def __repr__(self) -> str:
         return f"<Conversation id={self.id} workspace_id={self.workspace_id} title={self.title}>"
@@ -465,7 +467,9 @@ class Report(Base):
         nullable=False,
     )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
-    summary_style: Mapped[str] = mapped_column(String(64), default="technical", server_default="technical", nullable=False)
+    summary_style: Mapped[str] = mapped_column(
+        String(64), default="technical", server_default="technical", nullable=False
+    )
     paper_ids_json: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="completed", server_default="completed", nullable=False)
     storage_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
