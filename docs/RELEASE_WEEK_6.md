@@ -214,9 +214,10 @@ All planned deliverables across all six weekly build phases have their core arch
 
 ### Current Working Tree Verification (2026-12-07)
 - **Backend pytest suite:** `.venv\Scripts\python.exe -m pytest -q` -> **392 passed, 2 deselected** (opt-in `clean_install` tests excluded by default `addopts`), `202 warnings`, exit code `0`.
+- **Isolated clean-install tests:** `.venv\Scripts\python.exe -m pytest -m clean_install -q` -> **2 passed, 392 deselected**, `1 warning`, exit code `0` (`232.15s`, verifying both `test_isolated_clean_install_core_only` and `test_isolated_clean_install_full_ml`).
 - **Frontend Vitest suite:** `npm --prefix frontend test -- --run` -> **8/8 files, 72/72 tests passed**, exit code `0`.
 - **Frontend static checks & build:** `npm --prefix frontend run lint` (`0` errors), `npm --prefix frontend run typecheck` (`tsc --noEmit`, `0` errors), `npm --prefix frontend run build` (`vite build`, `5.83s`), exit code `0`.
 - **Live Chrome browser acceptance (`-RequireWeek6`):** `powershell -ExecutionPolicy Bypass -File scripts/run_browser_suite.ps1 -RequireWeek6 -BackendPort 51435 -FrontendPort 51436 -TimeoutSeconds 30` -> **12/12 criteria PASS**, exit code `0` (`docs/browser_verification_summary.json`).
-- **Ruff targeted check:** `.venv\Scripts\ruff.exe check --select F821,F841,E9 backend tests scripts` -> `0` issues in `backend/` and `tests/`; 1 pre-existing `F841` in `scripts/ingest_real_corpus.py:273`.
-- **CodeRabbit CLI review:** `coderabbit review --agent --uncommitted --include-untracked` failed with `con_err: webSocket connection failed` (not completed).
+- **Ruff targeted check:** `.venv\Scripts\ruff.exe check --select F821,F841,E9 backend tests scripts` -> `All checks passed!`, exit code `0` (after removing unused `scan_paper_row` in `scripts/ingest_real_corpus.py:273`).
+- **CodeRabbit CLI review:** `coderabbit review --agent --committed --base-commit a2f4517` and `--dir backend` failed with `con_err: webSocket connection failed` (not completed; no CodeRabbit MCP server available).
 - **Grounded Assistant Verification Scope:** With `GENERATOR_PROVIDER="mock"` and no local NLI cross-encoder model installed, `AssistantService` uses offline extractive synthesis and deterministic heuristic claim verification (citation marker, lexical overlap, phrase-bigram, signed numeric/unit context, and term-level polarity checks), rather than an NLI/LLM semantic judge.

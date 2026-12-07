@@ -270,7 +270,6 @@ def _run_full_corpus_ingestion(corpus_bytes, cleanup_state):
     scan_st_data = res_scan_st.json()
 
     with SessionLocal() as db:
-        scan_paper_row = db.get(Paper, scanned_paper_id)
         scan_chunks = db.query(Chunk).filter(Chunk.paper_id == scanned_paper_id).all()
         scan_job = (
             db.query(ProcessingJob)

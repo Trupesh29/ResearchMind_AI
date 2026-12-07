@@ -71,7 +71,8 @@ Status: All Six-Week Local MVP modules implemented and hardened; Tier 1, Tier 2,
 
 ## Current Working Tree Verification (2026-12-07)
 
-- **Backend pytest:** `.venv\Scripts\python.exe -m pytest -q` -> **392 passed, 2 deselected** (opt-in `clean_install`), exit code `0`.
+- **Backend pytest:** `.venv\Scripts\python.exe -m pytest -q` -> **392 passed, 2 deselected** (opt-in `clean_install`), exit code `0`; `.venv\Scripts\python.exe -m pytest -m clean_install -q` -> **2 passed, 392 deselected** (`232.15s`), exit code `0`.
+- **Ruff targeted check:** `.venv\Scripts\ruff.exe check --select F821,F841,E9 backend tests scripts` -> `All checks passed!`, exit code `0`.
 - **Frontend Vitest / Lint / Typecheck / Build:** **8/8 files (72/72 tests)** passed, `eslint src` (`0` errors), `tsc --noEmit` (`0` errors), `vite build` succeeded, exit code `0`.
 - **Live Chrome Browser Suite (`-RequireWeek6`):** **12/12 criteria PASS** on disposable DB/ports (`51435`/`51436`), exit code `0` (`docs/browser_verification_summary.json`).
-- **Scope note:** Local offline `AssistantService` uses extractive synthesis + deterministic heuristic claim verification (no LLM API key or local NLI cross-encoder configured). CodeRabbit CLI (`0.9.8`) failed with `con_err: webSocket connection failed`.
+- **Scope note:** Local offline `AssistantService` uses extractive synthesis + deterministic heuristic claim verification (no LLM API key or local NLI cross-encoder configured). CodeRabbit CLI (`0.9.8`) failed with `con_err: webSocket connection failed` on both uncommitted and committed (`a2f4517..HEAD`) reviews.
