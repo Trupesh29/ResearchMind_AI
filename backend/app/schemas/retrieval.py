@@ -40,6 +40,7 @@ class RetrievalPassage(BaseModel):
     page_start: int
     page_end: int
     text: str
+    page_texts: dict[int, str] | None = Field(default=None, exclude=True)
     score: float = Field(
         ...,
         description="Ranking score. Note: For hybrid mode, this is a reciprocal-rank fusion score (k=60), "

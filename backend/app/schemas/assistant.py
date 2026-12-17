@@ -17,6 +17,10 @@ class CitationItem(BaseModel):
     paper_id: str = Field(description="UUID of the cited paper")
     paper_title: str = Field(description="Title of the cited paper")
     page_number: int = Field(description="Physical PDF page number where evidence appears")
+    page_end: Optional[int] = Field(
+        default=None,
+        description="Ending PDF page number when a verified quote spans a page boundary",
+    )
     section_title: Optional[str] = Field(default=None, description="Section header of the passage")
     exact_quote: str = Field(description="Exact evidence quote from the source chunk")
     score: float = Field(description="Retrieval relevance score (RRF)")
@@ -56,6 +60,10 @@ class ResearchAssistantResponse(BaseModel):
     is_abstention: bool = Field(
         default=False,
         description="True if the assistant honestly abstained due to insufficient evidence",
+    )
+    verification_mode: Literal["nli+numeric", "heuristic_fallback", "mixed", "not_applicable"] = Field(
+        default="not_applicable",
+        description="Claim-support verification path actually executed for this response.",
     )
     citations: List[CitationItem] = Field(default_factory=list)
     retrieved_passages: List[RetrievalPassage] = Field(default_factory=list)

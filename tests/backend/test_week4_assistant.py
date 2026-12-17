@@ -926,3 +926,768 @@ def test_temporal_query_requires_temporal_evidence_and_comparison_preserves_pape
     assert cmp_abstain is False
     assert "Paper Alpha:" in cmp_ans
     assert "Paper Beta:" in cmp_ans
+
+
+def test_nli_semantic_verifier_paraphrase_contradiction_and_fallback(monkeypatch):
+    """NLI verifier accepts true paraphrases, rejects semantic contradictions, and falls back safely when disabled."""
+    from backend.app.core.config import settings
+    from backend.app.services import nli_verifier
+
+    nli_verifier.reset_nli_cache()
+    assert nli_verifier.is_nli_verifier_available() is True
+
+    passage = RetrievalPassage(
+        chunk_id="ch-nli-1",
+        paper_id="paper-nli",
+        paper_title="Latency Study",
+        page_number=1,
+        section_title="Results",
+        text="Our approach reduces decoding latency by 50% and outperforms the dense baseline on ImageNet.",
+        score=0.95,
+    )
+
+    # 1. Paraphrase with low lexical bigram overlap is accepted by NLI + numeric check
+    verified_para, cits_para = AssistantService.verify_and_extract_citations(
+        "On ImageNet, the proposed method beats the dense baseline [1].",
+        [passage],
+    )
+    assert len(cits_para) == 1
+    assert "outperforms" in cits_para[0].exact_quote or "ImageNet" in verified_para
+
+    # 2. High-overlap semantic contradiction is rejected by NLI
+    verified_con, cits_con = AssistantService.verify_and_extract_citations(
+        "Our approach underperforms the dense baseline on ImageNet [1].",
+        [passage],
+    )
+    assert cits_con == []
+    assert verified_con == ""
+
+    # 3. Numeric mismatch is still rejected even under NLI
+    verified_num, cits_num = AssistantService.verify_and_extract_citations(
+        "Our approach reduces decoding latency by 25% [1].",
+        [passage],
+    )
+    assert cits_num == []
+    assert verified_num == ""
+
+    # 4. Safe fallback to deterministic heuristic when NLI is disabled
+    monkeypatch.setattr(settings, "NLI_VERIFIER_ENABLED", False)
+    nli_verifier.reset_nli_cache()
+    assert nli_verifier.is_nli_verifier_available() is False
+    verified_fb, cits_fb = AssistantService.verify_and_extract_citations(
+        "Our approach reduces decoding latency by 50% [1].",
+        [passage],
+    )
+    assert len(cits_fb) == 1
+    assert "50%" in verified_fb
+    nli_verifier.reset_nli_cache()
+
+
+def test_verification_mode_enabled_disabled_mixed_unavailable_and_abstention(monkeypatch):
+    """Per-response verification_mode reflects actual checks executed (NLI, heuristic, mixed, or not_applicable)."""
+    from backend.app.core.config import Settings, settings
+    from backend.app.services import nli_verifier
+
+    passage = RetrievalPassage(
+        chunk_id="ch-vm-1",
+        paper_id="paper-vm",
+        paper_title="Verification Study",
+        page_number=1,
+        section_title="Results",
+        text="Sparse attention reduces memory usage by 40%.",
+        score=0.95,
+    )
+
+    # 1. Pre-generation abstention (no claim verification ran) -> not_applicable
+    _, abstained, _, meta_abs = AssistantService.generate_grounded_answer_with_metadata(
+        query="What is the capital of Mars?",
+        passages=[passage],
+        mode="concise",
+        settings=Settings(),
+    )
+    assert abstained is True
+    assert meta_abs["verification_mode"] == "not_applicable"
+    assert meta_abs["generation_mode"] == "mock_extractive"
+
+    # 2. NLI enabled and available -> nli+numeric
+    nli_verifier.reset_nli_cache()
+    _, cits_nli, mode_nli = AssistantService.verify_and_extract_citations_with_metadata(
+        "Sparse attention reduces memory usage by 40% [1].",
+        [passage],
+    )
+    assert len(cits_nli) == 1
+    assert mode_nli == "nli+numeric"
+
+    # 3. NLI disabled -> heuristic_fallback
+    monkeypatch.setattr(settings, "NLI_VERIFIER_ENABLED", False)
+    nli_verifier.reset_nli_cache()
+    _, cits_dis, mode_dis = AssistantService.verify_and_extract_citations_with_metadata(
+        "Sparse attention reduces memory usage by 40% [1].",
+        [passage],
+    )
+    assert len(cits_dis) == 1
+    assert mode_dis == "heuristic_fallback"
+    monkeypatch.setattr(settings, "NLI_VERIFIER_ENABLED", True)
+
+    # 4. NLI missing offline -> heuristic_fallback
+    monkeypatch.setattr(settings, "NLI_MODEL_NAME", "nonexistent-org/missing-nli-model")
+    monkeypatch.setenv("MODEL_ASSET_MODE", "offline")
+    nli_verifier.reset_nli_cache()
+    _, cits_unavail, mode_unavail = AssistantService.verify_and_extract_citations_with_metadata(
+        "Sparse attention reduces memory usage by 40% [1].",
+        [passage],
+    )
+    assert len(cits_unavail) == 1
+    assert mode_unavail == "heuristic_fallback"
+    monkeypatch.undo()
+    nli_verifier.reset_nli_cache()
+
+    # 5. Mixed path (first claim uses NLI, second falls back when NLI inference returns None) -> mixed
+    call_counter = {"n": 0}
+    orig_score = nli_verifier.score_claim_pairs
+
+    def flaky_score(pairs):
+        call_counter["n"] += 1
+        if call_counter["n"] == 1:
+            return orig_score(pairs)
+        return None
+
+    monkeypatch.setattr(nli_verifier, "score_claim_pairs", flaky_score)
+    cleaned_mix, cits_mix, mode_mix = AssistantService.verify_and_extract_citations_with_metadata(
+        "Sparse attention reduces memory usage by 40% [1]. Sparse attention reduces memory usage by 40% [1].",
+        [passage],
+    )
+    assert len(cits_mix) == 1
+    assert "40%" in cleaned_mix
+    assert mode_mix == "mixed"
+
+
+def test_nli_post_load_inference_failure_and_long_input_truncation(monkeypatch):
+    """Post-load NLI inference exceptions return None safely and long inputs truncate without error."""
+    from backend.app.services import nli_verifier
+
+    nli_verifier.reset_nli_cache()
+    assert nli_verifier.is_nli_verifier_available() is True
+
+    # Long input (>400 words) truncates safely at max_length=384
+    long_premise = " ".join(["attention"] * 450) + " reduces memory usage."
+    scores = nli_verifier.score_claim_pairs([(long_premise, "Attention reduces memory usage.")])
+    assert isinstance(scores, list) and len(scores) == 1
+    assert 0.0 <= scores[0]["entailment"] <= 1.0
+
+    # Post-load inference failure returns None rather than raising
+    def broken_tokenizer(*args, **kwargs):
+        raise RuntimeError("Simulated tokenizer tensor error")
+
+    monkeypatch.setattr(nli_verifier, "_nli_tokenizer", broken_tokenizer)
+    assert nli_verifier.score_claim_pairs([("premise", "hypothesis")]) is None
+    nli_verifier.reset_nli_cache()
+
+
+def test_hosted_generator_openai_anthropic_errors_and_verification(monkeypatch):
+    """Hosted OpenAI/Anthropic provider integration retries, maps 502 on missing key, and runs NLI verification."""
+    import httpx
+    import pytest
+    from backend.app.core.config import Settings
+    from backend.app.core.errors import AppException
+
+    passage = RetrievalPassage(
+        chunk_id="ch-host-1",
+        paper_id="paper-host",
+        paper_title="Hosted Paper",
+        page_number=1,
+        section_title="Results",
+        text="Sparse attention reduces memory usage by 40% on long sequences.",
+        score=0.95,
+    )
+
+    # 1. Missing API key raises 502 LLM_UNAVAILABLE
+    with pytest.raises(AppException) as exc_info:
+        AssistantService.generate_grounded_answer_with_metadata(
+            query="How much memory does sparse attention save?",
+            passages=[passage],
+            mode="concise",
+            settings=Settings(GENERATOR_PROVIDER="openai", GENERATOR_API_KEY=""),
+        )
+    assert exc_info.value.status_code == 502
+
+    # 2. OpenAI provider with transient 503 then 200 response + NLI verification
+    attempts = {"count": 0}
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                return FakeResp(503, {"error": "temporary"})
+            assert url.endswith("/chat/completions")
+            return FakeResp(
+                200,
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": (
+                                    "Sparse attention reduces memory usage by 40% [1]. "
+                                    "Unsupported claim without evidence [1]."
+                                )
+                            }
+                        }
+                    ]
+                },
+            )
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    ans, abstained, cits, meta = AssistantService.generate_grounded_answer_with_metadata(
+        query="How much memory does sparse attention save?",
+        passages=[passage],
+        mode="concise",
+        settings=Settings(GENERATOR_PROVIDER="openai", GENERATOR_API_KEY="sk-test-only", GENERATOR_MAX_RETRIES=1),
+    )
+    assert attempts["count"] == 2
+    assert abstained is False
+    assert "40%" in ans
+    assert "Unsupported claim" not in ans
+    assert len(cits) == 1
+    assert meta["generation_mode"] == "hosted:openai"
+    assert meta["verification_mode"] in ("nli+numeric", "heuristic_fallback")
+
+    # 3. Anthropic provider payload parsing
+    class FakeAnthropicClient(FakeClient):
+        def post(self, url, headers=None, json=None):
+            assert url.endswith("/messages")
+            assert headers.get("x-api-key") == "ant-test-only"
+            return FakeResp(
+                200,
+                {
+                    "content": [
+                        {"type": "text", "text": "Sparse attention reduces memory usage by 40% [1]."}
+                    ]
+                },
+            )
+
+    monkeypatch.setattr(httpx, "Client", FakeAnthropicClient)
+    ans_a, abstained_a, cits_a, meta_a = AssistantService.generate_grounded_answer_with_metadata(
+        query="How much memory does sparse attention save?",
+        passages=[passage],
+        mode="concise",
+        settings=Settings(GENERATOR_PROVIDER="anthropic", GENERATOR_API_KEY="ant-test-only"),
+    )
+    assert abstained_a is False
+    assert len(cits_a) == 1
+    assert meta_a["generation_mode"] == "hosted:anthropic"
+
+
+def test_nli_respects_app_specific_settings_thresholds_and_cache_key(monkeypatch):
+    """NLI availability, cache key, and thresholds follow passed Settings rather than global singleton."""
+    from backend.app.core.config import Settings
+    from backend.app.services import nli_verifier
+
+    passage = RetrievalPassage(
+        chunk_id="ch-nli-settings",
+        paper_id="paper-nli",
+        paper_title="NLI Settings Paper",
+        page_number=1,
+        section_title="Results",
+        text="Sparse attention reduces memory usage by 40% on long sequences.",
+        score=0.9,
+    )
+    claim = "Sparse attention reduces memory usage by 40% [1]."
+
+    # 1. App-specific NLI_VERIFIER_ENABLED=False forces heuristic_fallback even if global is True
+    disabled_settings = Settings(NLI_VERIFIER_ENABLED=False, _env_file=None)
+    assert nli_verifier.is_nli_verifier_available(disabled_settings) is False
+    _, cits_disabled, mode_disabled = AssistantService.verify_and_extract_citations_with_metadata(
+        claim, [passage], settings=disabled_settings
+    )
+    assert len(cits_disabled) == 1
+    assert mode_disabled == "heuristic_fallback"
+
+    # 2. App-specific thresholds override global defaults
+    monkeypatch.setattr(nli_verifier, "is_nli_verifier_available", lambda settings_obj=None: True)
+    monkeypatch.setattr(
+        nli_verifier,
+        "score_claim_pairs",
+        lambda pairs, settings_obj=None: [{"entailment": 0.60, "contradiction": 0.10, "neutral": 0.30} for _ in pairs],
+    )
+
+    strict_settings = Settings(NLI_VERIFIER_ENABLED=True, NLI_ENTAILMENT_THRESHOLD=0.80, _env_file=None)
+    cleaned_strict, cits_strict, mode_strict = AssistantService.verify_and_extract_citations_with_metadata(
+        claim, [passage], settings=strict_settings
+    )
+    assert not cits_strict
+    assert cleaned_strict == ""
+    assert mode_strict == "nli+numeric"
+
+    permissive_settings = Settings(NLI_VERIFIER_ENABLED=True, NLI_ENTAILMENT_THRESHOLD=0.50, _env_file=None)
+    cleaned_perm, cits_perm, mode_perm = AssistantService.verify_and_extract_citations_with_metadata(
+        claim, [passage], settings=permissive_settings
+    )
+    assert len(cits_perm) == 1
+    assert "40%" in cleaned_perm
+    assert mode_perm == "nli+numeric"
+
+
+def test_hosted_generator_rejects_malformed_json_payload(monkeypatch):
+    """Malformed hosted JSON structures map cleanly to HTTP 502 LLM_UNAVAILABLE."""
+    import httpx
+    import pytest
+    from backend.app.core.config import Settings
+    from backend.app.core.errors import AppException
+
+    passage = RetrievalPassage(
+        chunk_id="ch-malformed",
+        paper_id="paper-malformed",
+        paper_title="Malformed Paper",
+        page_number=1,
+        section_title="Results",
+        text="Sparse attention reduces memory usage by 40%.",
+        score=0.9,
+    )
+
+    class BadResp:
+        status_code = 200
+
+        def json(self):
+            return {"choices": "not-a-list"}
+
+    class BadClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            return BadResp()
+
+    monkeypatch.setattr(httpx, "Client", BadClient)
+    with pytest.raises(AppException) as exc_info:
+        AssistantService.generate_grounded_answer_with_metadata(
+            query="How much memory does sparse attention save?",
+            passages=[passage],
+            mode="concise",
+            settings=Settings(GENERATOR_PROVIDER="openai", GENERATOR_API_KEY="sk-test-only"),
+        )
+    assert exc_info.value.status_code == 502
+
+
+def test_nli_concurrent_configurations_never_mix_tokenizer_model_or_label_map(monkeypatch):
+    """Concurrent A/B NLI loads cannot mix tokenizer A with model B or label_map B."""
+    import threading
+    import types
+    import torch
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+    from backend.app.core.config import Settings
+    from backend.app.services import nli_verifier
+
+    nli_verifier.reset_nli_cache()
+    tok_a_entered = threading.Event()
+    b_loaded = threading.Event()
+    errors: list[BaseException] = []
+    results: dict[str, list[dict[str, float]] | None] = {}
+
+    class FakeTokenizerA:
+        def __call__(self, premises, hypotheses, **kwargs):
+            tok_a_entered.set()
+            assert b_loaded.wait(timeout=5.0), "Timed out waiting for config B load"
+            return {"owner": "A"}
+
+    class FakeTokenizerB:
+        def __call__(self, premises, hypotheses, **kwargs):
+            return {"owner": "B"}
+
+    class FakeModelA:
+        config = types.SimpleNamespace(id2label={0: "entailment", 1: "contradiction", 2: "neutral"})
+
+        def eval(self):
+            return self
+
+        def __call__(self, **encoded):
+            assert encoded.get("owner") == "A", f"Model A received wrong tokenizer output: {encoded}"
+            # Index 0 is entailment in A's label map -> high entailment score
+            return types.SimpleNamespace(logits=torch.tensor([[5.0, -5.0, -5.0]]))
+
+    class FakeModelB:
+        config = types.SimpleNamespace(id2label={0: "contradiction", 1: "entailment", 2: "neutral"})
+
+        def eval(self):
+            return self
+
+        def __call__(self, **encoded):
+            assert encoded.get("owner") == "B", f"Model B received wrong tokenizer output: {encoded}"
+            # Index 1 is entailment in B's label map -> high entailment score
+            return types.SimpleNamespace(logits=torch.tensor([[-5.0, 5.0, -5.0]]))
+
+    def fake_tok_from_pretrained(model_name, **kwargs):
+        return FakeTokenizerA() if "model-a" in model_name else FakeTokenizerB()
+
+    def fake_mod_from_pretrained(model_name, **kwargs):
+        return FakeModelA() if "model-a" in model_name else FakeModelB()
+
+    monkeypatch.setattr(AutoTokenizer, "from_pretrained", staticmethod(fake_tok_from_pretrained))
+    monkeypatch.setattr(
+        AutoModelForSequenceClassification,
+        "from_pretrained",
+        staticmethod(fake_mod_from_pretrained),
+    )
+
+    settings_a = Settings(NLI_MODEL_NAME="org/model-a", NLI_MODEL_REVISION="rev-a", _env_file=None)
+    settings_b = Settings(NLI_MODEL_NAME="org/model-b", NLI_MODEL_REVISION="rev-b", _env_file=None)
+
+    def run_a():
+        try:
+            results["A"] = nli_verifier.score_claim_pairs([("premise", "hypothesis")], settings_obj=settings_a)
+        except BaseException as exc:  # pragma: no cover
+            errors.append(exc)
+
+    def run_b():
+        try:
+            assert tok_a_entered.wait(timeout=5.0), "Timed out waiting for Tokenizer A to pause"
+            results["B"] = nli_verifier.score_claim_pairs([("premise", "hypothesis")], settings_obj=settings_b)
+            nli_verifier.reset_nli_cache()
+        except BaseException as exc:  # pragma: no cover
+            errors.append(exc)
+        finally:
+            b_loaded.set()
+
+    t_a = threading.Thread(target=run_a)
+    t_b = threading.Thread(target=run_b)
+    t_a.start()
+    t_b.start()
+    t_a.join(timeout=10.0)
+    t_b.join(timeout=10.0)
+    nli_verifier.reset_nli_cache()
+
+    assert not errors, f"Concurrent NLI scoring raised errors: {errors}"
+    assert results["A"] is not None and results["A"][0]["entailment"] > 0.99
+    assert results["B"] is not None and results["B"][0]["entailment"] > 0.99
+
+
+def test_hosted_generator_preserves_publication_references_with_sentinel_citations(monkeypatch):
+    """Hosted answers using sentinel markers preserve inline publication references like [12]."""
+    import httpx
+    from backend.app.core.config import Settings
+
+    passage = RetrievalPassage(
+        chunk_id="ch-pubref",
+        paper_id="paper-pubref",
+        paper_title="BERT Paper",
+        page_number=1,
+        section_title="Introduction",
+        text="BERT [12] uses self-attention mechanisms on unlabeled text.",
+        score=0.95,
+    )
+
+    class PubRefResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": "BERT [12] uses self-attention mechanisms \u27e61\u27e7."
+                        }
+                    }
+                ]
+            }
+
+    class PubRefClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            return PubRefResp()
+
+    monkeypatch.setattr(httpx, "Client", PubRefClient)
+    ans, abstained, cits, _ = AssistantService.generate_grounded_answer_with_metadata(
+        query="What does BERT use?",
+        passages=[passage],
+        mode="concise",
+        settings=Settings(GENERATOR_PROVIDER="openai", GENERATOR_API_KEY="sk-test-only"),
+    )
+    assert abstained is False
+    assert "BERT [12] uses self-attention mechanisms [1]." in ans
+    assert len(cits) == 1
+
+
+def test_cross_page_chunk_resolves_actual_supporting_page():
+    """A chunk spanning pages 1-2 must cite page 2 when the supporting quote is only on page 2."""
+    from backend.app.core.config import Settings
+    from backend.app.services.chunking_service import chunk_section
+    from backend.app.services.sectioning_service import SectionResult
+
+    p1_text = "This paper describes the experimental setup."
+    p2_text = "Sparse attention reduces memory usage on long sequences."
+    full_text = f"{p1_text} {p2_text}"
+    section = SectionResult(
+        section_index=0,
+        section="methodology",
+        heading="Methodology",
+        page_start=1,
+        page_end=2,
+        text=full_text,
+        block_ids=["b1", "b2"],
+        is_reference=False,
+        block_spans=[
+            ("b1", 1, 0, len(p1_text)),
+            ("b2", 2, len(p1_text) + 1, len(full_text)),
+        ],
+    )
+    class SimpleWordTokenizer:
+        def encode(self, text: str, add_special_tokens: bool = True):
+            ids = list(range(len(text.split())))
+            if add_special_tokens:
+                return [101] + ids + [102]
+            return ids
+
+    chunks = chunk_section(section, SimpleWordTokenizer())
+    assert len(chunks) == 1
+    assert chunks[0].page_start == 1
+    assert chunks[0].page_end == 2
+
+    passage = RetrievalPassage(
+        chunk_id="ch-cross-page",
+        paper_id="paper-cross",
+        paper_title="Sparse Attention Study",
+        section="methodology",
+        page_start=chunks[0].page_start,
+        page_end=chunks[0].page_end,
+        text=chunks[0].text,
+        score=0.95,
+        page_texts={1: p1_text, 2: p2_text},
+    )
+
+    no_nli = Settings(NLI_VERIFIER_ENABLED=False, _env_file=None)
+    cleaned, citations, mode = AssistantService.verify_and_extract_citations_with_metadata(
+        "Sparse attention reduces memory usage on long sequences. [1]",
+        [passage],
+        settings=no_nli,
+    )
+    assert mode == "heuristic_fallback"
+    assert len(citations) == 1
+    assert citations[0].page_number == 2
+    assert "Sparse attention reduces memory usage" in cleaned
+
+    # First-page-only support must cite page 1
+    _, cits_p1, _ = AssistantService.verify_and_extract_citations_with_metadata(
+        "This paper describes the experimental setup. [1]",
+        [passage],
+        settings=no_nli,
+    )
+    assert len(cits_p1) == 1
+    assert cits_p1[0].page_number == 1
+
+    # Missing page_texts on a multi-page chunk must NOT silently substitute page_start=1
+    no_pages_passage = passage.model_copy(update={"page_texts": None})
+    cleaned_unk, cits_unk, _ = AssistantService.verify_and_extract_citations_with_metadata(
+        "Sparse attention reduces memory usage on long sequences. [1]",
+        [no_pages_passage],
+        settings=no_nli,
+    )
+    assert not cits_unk
+    assert cleaned_unk == ""
+
+    # Repeated/ambiguous text across pages 1 and 2 resolves deterministically to earliest verified page
+    ambiguous_passage = RetrievalPassage(
+        chunk_id="ch-ambig",
+        paper_id="paper-ambig",
+        paper_title="Ambiguous Study",
+        section="results",
+        page_start=1,
+        page_end=2,
+        text="Sparse attention reduces memory usage on long sequences.",
+        score=0.9,
+        page_texts={
+            1: "Sparse attention reduces memory usage on long sequences.",
+            2: "Sparse attention reduces memory usage on long sequences.",
+        },
+    )
+    _, cits_ambig, _ = AssistantService.verify_and_extract_citations_with_metadata(
+        "Sparse attention reduces memory usage on long sequences. [1]",
+        [ambiguous_passage],
+        settings=no_nli,
+    )
+    assert len(cits_ambig) == 1
+    assert cits_ambig[0].page_number == 1
+
+
+def test_reused_marker_different_pages_and_cross_boundary_and_abstention():
+    """Two claims reusing [1] on different pages get distinct markers; cross-boundary sets page_end; abstention resolves multi-page chunks."""
+    from backend.app.core.config import Settings
+
+    p1_text = "This paper describes the experimental setup."
+    p2_text = "Sparse attention reduces memory usage on long sequences."
+    passage = RetrievalPassage(
+        chunk_id="ch-multi",
+        paper_id="paper-multi",
+        paper_title="Sparse Attention Study",
+        section="methodology",
+        page_start=1,
+        page_end=2,
+        text=f"{p1_text} {p2_text}",
+        score=0.95,
+        page_texts={1: p1_text, 2: p2_text},
+    )
+    no_nli = Settings(NLI_VERIFIER_ENABLED=False, _env_file=None)
+
+    # 1. Two claims both using [1] but supported on different pages -> must not collapse to Page 1 only
+    cleaned, cits, _ = AssistantService.verify_and_extract_citations_with_metadata(
+        "This paper describes the experimental setup. [1] Sparse attention reduces memory usage on long sequences. [1]",
+        [passage],
+        settings=no_nli,
+    )
+    assert len(cits) == 2
+    assert cits[0].citation_id == "[1]" and cits[0].page_number == 1
+    assert cits[1].citation_id == "[2]" and cits[1].page_number == 2
+    assert "[1]" in cleaned and "[2]" in cleaned
+
+    # 2. Cross-boundary quote spanning page 1 into page 2 -> reports page_number=1, page_end=2
+    boundary_passage = RetrievalPassage(
+        chunk_id="ch-bound",
+        paper_id="paper-bound",
+        paper_title="Boundary Study",
+        section="results",
+        page_start=1,
+        page_end=2,
+        text="Our model achieves strong accuracy across benchmarks.",
+        score=0.92,
+        page_texts={
+            1: "Our model achieves strong",
+            2: "accuracy across benchmarks.",
+        },
+    )
+    _, cits_bound, _ = AssistantService.verify_and_extract_citations_with_metadata(
+        "Our model achieves strong accuracy across benchmarks. [1]",
+        [boundary_passage],
+        settings=no_nli,
+    )
+    assert len(cits_bound) == 1
+    assert cits_bound[0].page_number == 1
+    assert cits_bound[0].page_end == 2
+
+    # 3. Abstention with multi-page chunk resolves closest-evidence page to Page 2 when excerpt is on Page 2
+    p2_only_passage = RetrievalPassage(
+        chunk_id="ch-abs-p2",
+        paper_id="paper-abs",
+        paper_title="Abstention Study",
+        section="results",
+        page_start=1,
+        page_end=2,
+        text="Sparse attention reduces memory usage on long sequences.",
+        score=0.45,
+        page_texts={
+            1: "Unrelated introduction text.",
+            2: "Sparse attention reduces memory usage on long sequences.",
+        },
+    )
+    abs_ans, is_abs, abs_cits = AssistantService._abstention_response(
+        "What is the capital of Mars?",
+        [p2_only_passage],
+        "Insufficient evidence.",
+    )
+    assert is_abs is True
+    assert len(abs_cits) == 1
+    assert abs_cits[0].page_number == 2
+    assert "(Page 2," in abs_ans
+
+
+def test_citation_renumbering_and_generator_ids_avoid_plain_pub_ref_collision(monkeypatch):
+    """Plain publication references like [2] never collide with renumbered or generator-assigned citations."""
+    from backend.app.core.config import Settings
+
+    p1_text = "This paper describes the experimental setup."
+    p2_text = "Sparse attention [2] reduces memory usage on long sequences."
+    passage = RetrievalPassage(
+        chunk_id="ch-collision",
+        paper_id="paper-collision",
+        paper_title="Sparse Attention Study",
+        section="methodology",
+        page_start=1,
+        page_end=2,
+        text=f"{p1_text} {p2_text}",
+        score=0.95,
+        page_texts={1: p1_text, 2: p2_text},
+    )
+    no_nli = Settings(NLI_VERIFIER_ENABLED=False, _env_file=None)
+
+    # Case 1: Reused sentinel \u27e61\u27e7 across pages 1 and 2 with plain publication reference [2]
+    raw_reused = (
+        "This paper describes the experimental setup. \u27e61\u27e7\n"
+        "Sparse attention [2] reduces memory usage on long sequences. \u27e61\u27e7"
+    )
+    cleaned, cits, _ = AssistantService.verify_and_extract_citations_with_metadata(
+        raw_reused,
+        [passage],
+        settings=no_nli,
+    )
+    assert len(cits) == 2
+    assert cits[0].citation_id == "[1]" and cits[0].page_number == 1
+    assert cits[1].citation_id == "[3]" and cits[1].page_number == 2
+    assert "Sparse attention [2] reduces memory usage on long sequences. [3]" in cleaned
+    assert "[1]" in cleaned and "[2]" in cleaned and "[3]" in cleaned
+    assert all(c.citation_id != "[2]" for c in cits)
+
+    # Case 2: Generator-assigned \u27e62\u27e7 colliding with plain publication reference [2]
+    raw_gen_collide = (
+        "This paper describes the experimental setup. \u27e62\u27e7\n"
+        "Sparse attention [2] reduces memory usage on long sequences. \u27e62\u27e7"
+    )
+    cleaned_gen, cits_gen, _ = AssistantService.verify_and_extract_citations_with_metadata(
+        raw_gen_collide,
+        [passage, passage],
+        settings=no_nli,
+    )
+    assert len(cits_gen) == 2
+    assert all(c.citation_id != "[2]" for c in cits_gen)
+    assert {c.page_number for c in cits_gen} == {1, 2}
+    assert "Sparse attention [2] reduces memory usage" in cleaned_gen
+
+    # Case 3: Mocked hosted generator end-to-end retains plain [2] and distinct [1]/[3]
+    monkeypatch.setattr(
+        AssistantService,
+        "_call_hosted_generator",
+        classmethod(lambda cls, query, passages, mode, settings: raw_reused),
+    )
+    hosted_settings = Settings(
+        GENERATOR_PROVIDER="openai",
+        GENERATOR_API_KEY="sk-test",
+        NLI_VERIFIER_ENABLED=False,
+        _env_file=None,
+    )
+    ans, is_abs, hosted_cits, _ = AssistantService.generate_grounded_answer_with_metadata(
+        "Describe setup and sparse attention",
+        [passage],
+        mode="concise",
+        settings=hosted_settings,
+    )
+    assert is_abs is False
+    assert [c.citation_id for c in hosted_cits] == ["[1]", "[3]"]
+    assert [c.page_number for c in hosted_cits] == [1, 2]
+    assert "Sparse attention [2] reduces memory usage on long sequences. [3]" in ans

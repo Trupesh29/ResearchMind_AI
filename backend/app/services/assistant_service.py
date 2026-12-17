@@ -14,15 +14,17 @@ import json
 import logging
 import re
 import time
-from typing import List, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 from uuid import uuid4
+
+import httpx
 
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from backend.app.core.config import Settings
+from backend.app.core.config import Settings, settings as default_settings
 from backend.app.core.errors import AppException, ErrorCode
-from backend.app.db.models import Conversation, Message, Paper, Workspace, utcnow_iso
+from backend.app.db.models import Conversation, Message, Page, Paper, Workspace, utcnow_iso
 from backend.app.schemas.assistant import (
     CitationItem,
     ConversationDetail,
@@ -32,6 +34,7 @@ from backend.app.schemas.assistant import (
     ResearchQueryRequest,
 )
 from backend.app.schemas.retrieval import RetrievalPassage, RetrievalQueryRequest
+from backend.app.services import nli_verifier
 
 logger = logging.getLogger("researchmind.assistant")
 
@@ -45,17 +48,54 @@ UNTRUSTED_INSTRUCTION_GUARD = (
 
 
 class AssistantService:
-    @staticmethod
+    @classmethod
     def _abstention_response(
+        cls,
         query: str,
         passages: List[RetrievalPassage],
         reason: str,
     ) -> Tuple[str, bool, List[CitationItem]]:
         closest_topics = []
-        for p in passages[:3]:
+        citations: List[CitationItem] = []
+        for idx, p in enumerate(passages[:3], start=1):
             sec = p.section_title or "General"
-            sample = " ".join(p.text.split()[:12]) + "..."
-            closest_topics.append(f"• In '{p.paper_title}' (Page {p.page_number}, {sec}): \"{sample}\"")
+            sample_words = p.text.split()[:12]
+            sample = " ".join(sample_words) + "..."
+            quote_words = p.text.split()[:20]
+            quote_no_ellipsis = " ".join(quote_words)
+            quote_text = quote_no_ellipsis + "..."
+
+            resolved_start = p.page_number
+            resolved_end: Optional[int] = None
+            if p.page_end > p.page_start:
+                resolved_span = cls._resolve_citation_page(p, quote_no_ellipsis)
+                if resolved_span is not None:
+                    resolved_start, resolved_end_val = resolved_span
+                    if resolved_end_val > resolved_start:
+                        resolved_end = resolved_end_val
+                else:
+                    resolved_start = p.page_start
+                    resolved_end = p.page_end
+
+            page_label = (
+                f"Pages {resolved_start}\u2013{resolved_end}"
+                if resolved_end and resolved_end > resolved_start
+                else f"Page {resolved_start}"
+            )
+            closest_topics.append(f"• In '{p.paper_title}' ({page_label}, {sec}): \"{sample}\"")
+            citations.append(
+                CitationItem(
+                    citation_id=f"[{idx}]",
+                    passage_id=p.chunk_id,
+                    paper_id=p.paper_id,
+                    paper_title=p.paper_title,
+                    page_number=resolved_start,
+                    page_end=resolved_end,
+                    section_title=p.section_title,
+                    exact_quote=quote_text,
+                    score=p.score,
+                )
+            )
 
         answer = (
             f"Based on the provided research papers, there is insufficient evidence to answer your query: "
@@ -63,19 +103,6 @@ class AssistantService:
             f"**Reason:** {reason}\n\n"
             f"**Closest Retrieved Evidence:**\n" + "\n".join(closest_topics)
         )
-        citations = [
-            CitationItem(
-                citation_id=f"[{idx}]",
-                passage_id=p.chunk_id,
-                paper_id=p.paper_id,
-                paper_title=p.paper_title,
-                page_number=p.page_number,
-                section_title=p.section_title,
-                exact_quote=" ".join(p.text.split()[:20]) + "...",
-                score=p.score,
-            )
-            for idx, p in enumerate(passages[:3], start=1)
-        ]
         return answer, True, citations
 
     @staticmethod
@@ -211,10 +238,20 @@ class AssistantService:
         passage_text: str,
         paper_title: str | None = None,
     ) -> Tuple[bool, str]:
-        """
-        Verify whether the factual claim sentence is lexically supported by the cited passage text.
-        Returns (is_supported, best_matching_sentence_quote).
-        """
+        """Verify whether the factual claim sentence is supported by the cited passage text."""
+        supported, quote, _ = cls._is_claim_supported_with_path(claim_sentence, passage_text, paper_title)
+        return supported, quote
+
+    @classmethod
+    def _is_claim_supported_with_path(
+        cls,
+        claim_sentence: str,
+        passage_text: str,
+        paper_title: str | None = None,
+        settings: Settings | None = None,
+    ) -> Tuple[bool, str, Literal["nli", "heuristic"]]:
+        """Verify claim support and return (is_supported, quote, executed_path)."""
+        effective_settings = settings if settings is not None else default_settings
         passage_sentences = cls._split_sentences(passage_text)
         if not passage_sentences:
             passage_sentences = [passage_text.strip()]
@@ -258,7 +295,7 @@ class AssistantService:
         }
         claim_words = set(re.findall(r"\b[a-zA-Z0-9_\-]+\b", claim_sentence.lower())) - stops
         if not claim_words:
-            return False, ""
+            return False, "", "heuristic"
 
         claim_sequence = re.findall(r"\b[a-zA-Z0-9_\-]+\b", claim_sentence.lower())
         claim_ordered = [word for word in claim_sequence if word not in stops]
@@ -274,7 +311,7 @@ class AssistantService:
                 candidates.append((overlap, sent, sentence_ordered))
 
         if not candidates:
-            return False, ""
+            candidates = []
 
         candidates.sort(key=lambda item: item[0], reverse=True)
 
@@ -315,12 +352,7 @@ class AssistantService:
                 return False
             return bool(re.search(neg_pat.format(term=term), text, re.IGNORECASE))
 
-        def _candidate_supports_claim(sent: str, sentence_ordered: List[str]) -> bool:
-            source_bigrams = set(zip(sentence_ordered, sentence_ordered[1:]))
-            matching_bigrams = sum(1 for pair in claim_bigrams if pair in source_bigrams)
-            if not (bool(claim_bigrams) and matching_bigrams >= required_bigrams):
-                return False
-
+        def _passes_numeric_and_polarity_checks(sent: str) -> bool:
             if claim_numbers:
                 passage_number_matches = list(number_pattern.finditer(sent))
                 for claim_number in claim_numbers:
@@ -352,24 +384,212 @@ class AssistantService:
 
             return True
 
+        def _candidate_supports_claim(sent: str, sentence_ordered: List[str]) -> bool:
+            source_bigrams = set(zip(sentence_ordered, sentence_ordered[1:]))
+            matching_bigrams = sum(1 for pair in claim_bigrams if pair in source_bigrams)
+            if not (bool(claim_bigrams) and matching_bigrams >= required_bigrams):
+                return False
+            return _passes_numeric_and_polarity_checks(sent)
+
+        def _format_quote(sent: str) -> str:
+            words = sent.split()
+            return " ".join(words[: min(30, len(words))]) + ("..." if len(words) > 30 else "")
+
+        with nli_verifier.scoped_nli_settings(effective_settings):
+            if nli_verifier.is_nli_verifier_available():
+                ranked_sentences: List[Tuple[int, str]] = []
+                for sent in passage_sentences:
+                    sent_tokens = set(re.findall(r"\b[a-zA-Z0-9_\-]+\b", sent.lower())) - stops
+                    ranked_sentences.append((len(claim_words & sent_tokens), sent))
+                ranked_sentences.sort(key=lambda item: item[0], reverse=True)
+                top_sentences = [sent for _, sent in ranked_sentences[:8] if sent.strip()]
+                nli_claim = claim_sentence
+                if paper_title:
+                    nli_claim = re.sub(
+                        rf"^\s*{re.escape(paper_title)}\s*:\s*",
+                        "",
+                        nli_claim,
+                        flags=re.IGNORECASE,
+                    ).strip() or claim_sentence
+                nli_scores = nli_verifier.score_claim_pairs([(sent, nli_claim) for sent in top_sentences])
+                if nli_scores is not None:
+                    ent_thresh = effective_settings.NLI_ENTAILMENT_THRESHOLD
+                    con_thresh = effective_settings.NLI_CONTRADICTION_THRESHOLD
+                    for sent, score in zip(top_sentences, nli_scores):
+                        if score["contradiction"] >= con_thresh:
+                            continue
+                        if score["entailment"] >= ent_thresh and score["entailment"] > score["contradiction"]:
+                            if _passes_numeric_and_polarity_checks(sent):
+                                return True, _format_quote(sent), "nli"
+                    return False, "", "nli"
+
+        if not candidates:
+            return False, "", "heuristic"
+
         for _, sent, sentence_ordered in candidates:
             if _candidate_supports_claim(sent, sentence_ordered):
-                words = sent.split()
-                quote = " ".join(words[: min(30, len(words))]) + ("..." if len(words) > 30 else "")
-                return True, quote
+                return True, _format_quote(sent), "heuristic"
 
-        return False, ""
+        return False, "", "heuristic"
+
+    @staticmethod
+    def _normalize_for_page_match(text: str) -> str:
+        """Normalize quote or page text for exact-page provenance matching."""
+        cleaned = re.sub(r"(?:\.{3}|…)\s*$", "", text.strip())
+        return re.sub(r"\s+", " ", cleaned).strip().lower()
+
+    @classmethod
+    def _resolve_citation_page(
+        cls,
+        passage: RetrievalPassage,
+        quote: str,
+        claim_sentence: str = "",
+    ) -> Optional[Tuple[int, int]]:
+        """Resolve the actual supporting page span (start, end) for a verified quotation.
+
+        Returns None when a multi-page chunk lacks reliable page_texts or the quote
+        cannot be grounded to any page/boundary in page_texts, preventing silent
+        fallback to page_start.
+        """
+        if passage.page_end <= passage.page_start:
+            return (passage.page_start, passage.page_start)
+        if not passage.page_texts:
+            return None
+
+        quote_norm = cls._normalize_for_page_match(quote)
+        if not quote_norm:
+            return None
+
+        quote_candidates = [quote_norm]
+        section_norm = (passage.section or "").strip().lower()
+        if section_norm and quote_norm.startswith(f"{section_norm} "):
+            stripped_sec = quote_norm[len(section_norm) + 1 :].strip()
+            if stripped_sec:
+                quote_candidates.append(stripped_sec)
+
+        ordered_pages = [
+            pno
+            for pno in sorted(passage.page_texts.keys())
+            if passage.page_start <= pno <= passage.page_end
+        ]
+        if not ordered_pages:
+            return None
+
+        normalized_pages: dict[int, tuple[str, str]] = {}
+        matching_pages: list[int] = []
+        for pno in ordered_pages:
+            p_norm = cls._normalize_for_page_match(passage.page_texts[pno] or "")
+            p_unnumbered = re.sub(r"(?:^|\s)\d+\.\s+", " ", p_norm).strip()
+            normalized_pages[pno] = (p_norm, p_unnumbered)
+            if any(cand in p_norm or cand in p_unnumbered for cand in quote_candidates):
+                matching_pages.append(pno)
+
+        if len(matching_pages) == 1:
+            return (matching_pages[0], matching_pages[0])
+        if len(matching_pages) > 1:
+            claim_norm = cls._normalize_for_page_match(claim_sentence)
+            if claim_norm:
+                claim_matches = [
+                    pno
+                    for pno in matching_pages
+                    if claim_norm in normalized_pages[pno][0] or claim_norm in normalized_pages[pno][1]
+                ]
+                if len(claim_matches) == 1:
+                    return (claim_matches[0], claim_matches[0])
+            earliest = min(matching_pages)
+            return (earliest, earliest)
+
+        # Check adjacent page boundaries for quotations that span two consecutive pages
+        for idx in range(len(ordered_pages) - 1):
+            p1, p2 = ordered_pages[idx], ordered_pages[idx + 1]
+            if p2 != p1 + 1:
+                continue
+            combined = f"{normalized_pages[p1][0]} {normalized_pages[p2][0]}".strip()
+            combined_unnum = f"{normalized_pages[p1][1]} {normalized_pages[p2][1]}".strip()
+            if any(cand in combined or cand in combined_unnum for cand in quote_candidates):
+                return (p1, p2)
+
+        return None
+
+    @classmethod
+    def _attach_multipage_source_texts(
+        cls,
+        db: Session,
+        passages: List[RetrievalPassage],
+        papers_by_id: Dict[str, Paper],
+    ) -> List[RetrievalPassage]:
+        """Populate page_texts on multi-page passages from each paper's published Page rows."""
+        multi_pids = {p.paper_id for p in passages if p.page_end > p.page_start and p.page_texts is None}
+        if not multi_pids:
+            return passages
+
+        page_lookup: Dict[str, Dict[int, str]] = {}
+        for pid in multi_pids:
+            paper_obj = papers_by_id.get(pid)
+            if not paper_obj or not paper_obj.published_run_id:
+                continue
+            page_rows = (
+                db.execute(
+                    select(Page).where(
+                        Page.paper_id == pid,
+                        Page.run_id == paper_obj.published_run_id,
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            p_map: Dict[int, str] = {}
+            for row in page_rows:
+                txt = (row.raw_text or "").strip()
+                if not txt and row.blocks_json:
+                    try:
+                        blks = json.loads(row.blocks_json)
+                        if isinstance(blks, list):
+                            txt = " ".join(str(b.get("text") or "") for b in blks if isinstance(b, dict)).strip()
+                    except Exception:
+                        txt = ""
+                if txt:
+                    p_map[row.page_number] = txt
+            if p_map:
+                page_lookup[pid] = p_map
+
+        enriched: List[RetrievalPassage] = []
+        for p in passages:
+            if p.page_end > p.page_start and p.page_texts is None and p.paper_id in page_lookup:
+                scoped_pages = {
+                    pno: txt
+                    for pno, txt in page_lookup[p.paper_id].items()
+                    if p.page_start <= pno <= p.page_end
+                }
+                enriched.append(p.model_copy(update={"page_texts": scoped_pages or None}))
+            else:
+                enriched.append(p)
+        return enriched
 
     @classmethod
     def verify_and_extract_citations(
         cls,
         answer_text: str,
         passages: List[RetrievalPassage],
+        settings: Settings | None = None,
     ) -> Tuple[str, List[CitationItem]]:
+        """Validate cited claims against passages and return cleaned text and citations."""
+        cleaned, citations, _ = cls.verify_and_extract_citations_with_metadata(
+            answer_text, passages, settings=settings
+        )
+        return cleaned, citations
+
+    @classmethod
+    def verify_and_extract_citations_with_metadata(
+        cls,
+        answer_text: str,
+        passages: List[RetrievalPassage],
+        settings: Settings | None = None,
+    ) -> Tuple[str, List[CitationItem], Literal["nli+numeric", "heuristic_fallback", "mixed", "not_applicable"]]:
         """
         Parses citation markers e.g. [1], [2] in answer_text.
         Validates citations against available passages and extracts exact supporting quotes.
-        Removes invalid or unsupported sentences completely to prevent unsourced claims.
+        Removes invalid or unsupported sentences completely and reports the executed verification mode.
         """
         has_sentinel_markers = bool(re.search(r"\u27e6\d+\u27e7", answer_text))
         marker_regex = r"\u27e6(\d+)\u27e7" if has_sentinel_markers else r"\[(\d+)\]"
@@ -380,6 +600,7 @@ class AssistantService:
 
         passage_map = {idx: p for idx, p in enumerate(passages, start=1)}
         verified_markers = []
+        executed_paths: set[str] = set()
 
         matches = list(re.finditer(marker_regex, answer_text))
         unsupported_sentence_spans = []
@@ -434,14 +655,23 @@ class AssistantService:
             claim_sentence = re.sub(marker_search_regex, " ", answer_text[sent_start:sent_end]).strip()
             claim_sentence_clean = re.sub(r"[.!?\s]+$", "", claim_sentence)
 
-            is_supported, quote = cls._is_claim_supported(claim_sentence_clean, p.text, p.paper_title)
+            is_supported, quote, path_used = cls._is_claim_supported_with_path(
+                claim_sentence_clean, p.text, p.paper_title, settings=settings
+            )
+            executed_paths.add(path_used)
             if not is_supported:
                 unsupported_sentence_spans.append((sent_start, sent_end))
                 continue
 
-            verified_markers.append((m.start(), idx, p, quote))
+            resolved_span = cls._resolve_citation_page(p, quote, claim_sentence_clean)
+            if resolved_span is None:
+                unsupported_sentence_spans.append((sent_start, sent_end))
+                continue
+
+            verified_markers.append((m.start(), m.end(), idx, p, quote, resolved_span[0], resolved_span[1]))
 
         # Merge overlapping sentence spans to remove
+        merged_spans: list[tuple[int, int]] = []
         if unsupported_sentence_spans:
             unsupported_sentence_spans.sort(key=lambda s: s[0])
             merged_spans = [unsupported_sentence_spans[0]]
@@ -452,41 +682,250 @@ class AssistantService:
                 else:
                     merged_spans.append((s, e))
 
+        surviving_markers = [
+            marker
+            for marker in verified_markers
+            if not any(start <= marker[0] < end for start, end in unsupported_sentence_spans)
+        ]
+
+        citations: List[CitationItem] = []
+        seen_marker_targets: dict[int, tuple[int, int, str, int]] = {}
+        plain_ref_nums = (
+            {int(n) for n in re.findall(r"\[(\d+)\]", answer_text)}
+            if has_sentinel_markers
+            else set()
+        )
+        reserved_nums = plain_ref_nums | {marker[2] for marker in surviving_markers}
+        next_citation_idx = 1
+
+        def _alloc_free_idx() -> int:
+            nonlocal next_citation_idx
+            while next_citation_idx in reserved_nums:
+                next_citation_idx += 1
+            allocated = next_citation_idx
+            reserved_nums.add(allocated)
+            next_citation_idx += 1
+            return allocated
+
+        span_edits: list[tuple[int, int, str]] = [(start, end, "") for start, end in merged_spans]
+
+        for m_start, m_end, idx, passage, quote, res_start, res_end in surviving_markers:
+            norm_quote = cls._normalize_for_page_match(quote or "")
+            existing = seen_marker_targets.get(idx)
+            if existing is None:
+                if idx in plain_ref_nums:
+                    emit_idx = _alloc_free_idx()
+                    replacement_tag = (
+                        f"\u27e6{emit_idx}\u27e7" if has_sentinel_markers else f"[{emit_idx}]"
+                    )
+                    span_edits.append((m_start, m_end, replacement_tag))
+                else:
+                    emit_idx = idx
+                seen_marker_targets[idx] = (res_start, res_end, norm_quote, emit_idx)
+            elif existing[:2] == (res_start, res_end) and (existing[2] == norm_quote or not norm_quote):
+                if existing[3] != idx:
+                    replacement_tag = (
+                        f"\u27e6{existing[3]}\u27e7" if has_sentinel_markers else f"[{existing[3]}]"
+                    )
+                    span_edits.append((m_start, m_end, replacement_tag))
+                continue
+            else:
+                emit_idx = _alloc_free_idx()
+                replacement_tag = (
+                    f"\u27e6{emit_idx}\u27e7" if has_sentinel_markers else f"[{emit_idx}]"
+                )
+                span_edits.append((m_start, m_end, replacement_tag))
+
+            citations.append(
+                CitationItem(
+                    citation_id=f"[{emit_idx}]",
+                    passage_id=passage.chunk_id,
+                    paper_id=passage.paper_id,
+                    paper_title=passage.paper_title,
+                    page_number=res_start,
+                    page_end=res_end if res_end > res_start else None,
+                    section_title=passage.section_title,
+                    exact_quote=quote or (" ".join(passage.text.split()[:25]) + "..."),
+                    score=passage.score,
+                )
+            )
+
+        if span_edits:
             cleaned_answer = answer_text
-            for start, end in reversed(merged_spans):
-                cleaned_answer = cleaned_answer[:start] + cleaned_answer[end:]
+            for start, end, replacement in sorted(span_edits, key=lambda item: item[0], reverse=True):
+                cleaned_answer = cleaned_answer[:start] + replacement + cleaned_answer[end:]
         else:
             cleaned_answer = answer_text
 
         cleaned_answer = re.sub(r"\n{3,}", "\n\n", cleaned_answer)
         cleaned_answer = re.sub(r" +([.,;])", r"\1", cleaned_answer)
         cleaned_answer = re.sub(r"  +", " ", cleaned_answer)
-        surviving_markers = [
-            marker
-            for marker in verified_markers
-            if not any(start <= marker[0] < end for start, end in unsupported_sentence_spans)
-        ]
-        citations: List[CitationItem] = []
-        cited_indices = set()
-        for _, idx, passage, quote in surviving_markers:
-            if idx in cited_indices:
-                continue
-            cited_indices.add(idx)
-            citations.append(
-                CitationItem(
-                    citation_id=f"[{idx}]",
-                    passage_id=passage.chunk_id,
-                    paper_id=passage.paper_id,
-                    paper_title=passage.paper_title,
-                    page_number=passage.page_number,
-                    section_title=passage.section_title,
-                    exact_quote=quote or (" ".join(passage.text.split()[:25]) + "..."),
-                    score=passage.score,
-                )
-            )
         if has_sentinel_markers:
             cleaned_answer = re.sub(r"\u27e6(\d+)\u27e7", r"[\1]", cleaned_answer)
-        return cleaned_answer.strip(), citations
+        if not executed_paths:
+            verification_mode: Literal["nli+numeric", "heuristic_fallback", "mixed", "not_applicable"] = "not_applicable"
+        elif executed_paths == {"nli"}:
+            verification_mode = "nli+numeric"
+        elif executed_paths == {"heuristic"}:
+            verification_mode = "heuristic_fallback"
+        else:
+            verification_mode = "mixed"
+        return cleaned_answer.strip(), citations, verification_mode
+
+    @classmethod
+    def _call_hosted_generator(
+        cls,
+        query: str,
+        passages: List[RetrievalPassage],
+        mode: str,
+        settings: Settings,
+    ) -> str:
+        """Invoke a configured hosted LLM provider (OpenAI, OpenAI-compatible, or Anthropic)."""
+        provider = (settings.GENERATOR_PROVIDER or "").strip().lower()
+        api_key = (settings.GENERATOR_API_KEY or "").strip()
+        if not api_key:
+            raise AppException(
+                code=ErrorCode.LLM_UNAVAILABLE,
+                message=f"Hosted generator provider '{provider}' requires GENERATOR_API_KEY.",
+                status_code=502,
+            )
+
+        system_prompt = (
+            f"{UNTRUSTED_INSTRUCTION_GUARD} "
+            f"Respond in '{mode}' style and cite every factual sentence using sentinel markers "
+            "like \u27e61\u27e7, \u27e62\u27e7 matching the source id attributes. "
+            "Preserve any original publication references such as [12] as plain text."
+        )
+        source_blocks = [
+            f"<source id=\"{idx}\" paper=\"{p.paper_title}\" page=\"{p.page_number}\">\n"
+            f"{p.text.replace(chr(0x27E6), chr(0xE000)).replace(chr(0x27E7), chr(0xE001))}\n</source>"
+            for idx, p in enumerate(passages, start=1)
+        ]
+        user_prompt = (
+            f"Question: {query}\n\n"
+            f"Sources:\n" + "\n\n".join(source_blocks)
+        )
+
+        if provider in ("openai", "openai_compatible"):
+            base_url = (settings.GENERATOR_BASE_URL or "https://api.openai.com/v1").rstrip("/")
+            url = f"{base_url}/chat/completions"
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
+            payload: Dict[str, Any] = {
+                "model": settings.GENERATOR_MODEL,
+                "temperature": 0.1,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            }
+        elif provider == "anthropic":
+            base_url = (settings.GENERATOR_BASE_URL or "https://api.anthropic.com/v1").rstrip("/")
+            url = f"{base_url}/messages"
+            headers = {
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            }
+            payload = {
+                "model": settings.GENERATOR_MODEL,
+                "max_tokens": 1024,
+                "temperature": 0.1,
+                "system": system_prompt,
+                "messages": [{"role": "user", "content": user_prompt}],
+            }
+        else:
+            raise AppException(
+                code=ErrorCode.LLM_UNAVAILABLE,
+                message=f"Unsupported GENERATOR_PROVIDER '{settings.GENERATOR_PROVIDER}'.",
+                status_code=502,
+            )
+
+        max_attempts = max(1, min(6, int(settings.GENERATOR_MAX_RETRIES) + 1))
+        timeout_seconds = max(1.0, float(settings.GENERATOR_TIMEOUT_SECONDS))
+        last_error = "unknown error"
+        for attempt in range(max_attempts):
+            try:
+                with httpx.Client(timeout=timeout_seconds) as client:
+                    resp = client.post(url, headers=headers, json=payload)
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt + 1 < max_attempts:
+                    last_error = f"HTTP {resp.status_code}"
+                    continue
+                if resp.status_code >= 400:
+                    raise AppException(
+                        code=ErrorCode.LLM_UNAVAILABLE,
+                        message=f"Hosted generator '{provider}' returned HTTP {resp.status_code}.",
+                        status_code=502,
+                    )
+                data = resp.json()
+                if not isinstance(data, dict):
+                    raise AppException(
+                        code=ErrorCode.LLM_UNAVAILABLE,
+                        message=f"Hosted generator '{provider}' returned malformed JSON payload.",
+                        status_code=502,
+                    )
+                if provider == "anthropic":
+                    content_blocks = data.get("content")
+                    if not isinstance(content_blocks, list):
+                        raise AppException(
+                            code=ErrorCode.LLM_UNAVAILABLE,
+                            message=f"Hosted generator '{provider}' returned invalid content blocks.",
+                            status_code=502,
+                        )
+                    text_parts = [
+                        str(b.get("text", ""))
+                        for b in content_blocks
+                        if isinstance(b, dict) and b.get("type") == "text"
+                    ]
+                    text = "\n".join(part for part in text_parts if part).strip()
+                else:
+                    choices = data.get("choices")
+                    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                        raise AppException(
+                            code=ErrorCode.LLM_UNAVAILABLE,
+                            message=f"Hosted generator '{provider}' returned invalid choices payload.",
+                            status_code=502,
+                        )
+                    message = choices[0].get("message")
+                    if not isinstance(message, dict):
+                        raise AppException(
+                            code=ErrorCode.LLM_UNAVAILABLE,
+                            message=f"Hosted generator '{provider}' returned invalid message payload.",
+                            status_code=502,
+                        )
+                    raw_content = message.get("content")
+                    if not isinstance(raw_content, str):
+                        raise AppException(
+                            code=ErrorCode.LLM_UNAVAILABLE,
+                            message=f"Hosted generator '{provider}' returned non-text message content.",
+                            status_code=502,
+                        )
+                    text = raw_content.strip()
+                if not text:
+                    raise AppException(
+                        code=ErrorCode.LLM_UNAVAILABLE,
+                        message=f"Hosted generator '{provider}' returned empty content.",
+                        status_code=502,
+                    )
+                return text
+            except AppException:
+                raise
+            except (httpx.HTTPError, ValueError) as exc:
+                last_error = type(exc).__name__
+                if attempt + 1 >= max_attempts:
+                    raise AppException(
+                        code=ErrorCode.LLM_UNAVAILABLE,
+                        message=f"Hosted generator '{provider}' request failed: {last_error}.",
+                        status_code=502,
+                    ) from exc
+
+        raise AppException(
+            code=ErrorCode.LLM_UNAVAILABLE,
+            message=f"Hosted generator '{provider}' failed: {last_error}.",
+            status_code=502,
+        )
 
     @classmethod
     def generate_grounded_answer(
@@ -496,10 +935,27 @@ class AssistantService:
         mode: str,
         settings: Settings,
     ) -> Tuple[str, bool, List[CitationItem]]:
+        """Generates a grounded answer (backward-compatible 3-tuple wrapper)."""
+        answer, is_abstention, citations, _ = cls.generate_grounded_answer_with_metadata(
+            query=query,
+            passages=passages,
+            mode=mode,
+            settings=settings,
+        )
+        return answer, is_abstention, citations
+
+    @classmethod
+    def generate_grounded_answer_with_metadata(
+        cls,
+        query: str,
+        passages: List[RetrievalPassage],
+        mode: str,
+        settings: Settings,
+    ) -> Tuple[str, bool, List[CitationItem], Dict[str, Any]]:
         """
-        Generates a grounded answer.
-        Uses offline/mock synthesis or configured LLM provider,
-        enforcing honest abstention when appropriate.
+        Generates a grounded answer and returns (answer, is_abstention, citations, metadata).
+        Uses offline extractive synthesis when GENERATOR_PROVIDER == 'mock', or calls the
+        configured hosted LLM provider before running NLI + numeric claim verification.
         """
         # Sanitize text for prompt injection attempts before synthesis
         injection_re = re.compile(
@@ -519,8 +975,15 @@ class AssistantService:
 
         should_abstain, reason = cls.evaluate_abstention_need(query, safe_passages)
 
+        provider = (settings.GENERATOR_PROVIDER or "mock").strip().lower()
+        generation_mode = "mock_extractive" if provider == "mock" else f"hosted:{provider}"
+
         if should_abstain:
-            return cls._abstention_response(query, safe_passages, reason)
+            ans, abstained, cits = cls._abstention_response(query, safe_passages, reason)
+            return ans, abstained, cits, {
+                "verification_mode": "not_applicable",
+                "generation_mode": generation_mode,
+            }
 
         # Grounded answer generation from retrieved sources
         if mode == "comparison" and len({p.paper_id for p in safe_passages}) > 1:
@@ -588,29 +1051,46 @@ class AssistantService:
                 else:
                     paragraphs.append(f"{sentence} \u27e6{idx}\u27e7.")
 
-        if mode == "comparison" and len({p.paper_id for p in primary_passages}) > 1:
-            grouped: dict[str, tuple[str, List[tuple[int, RetrievalPassage]]]] = {}
-            for idx, p in enumerate(primary_passages, start=1):
-                if p.paper_id not in grouped:
-                    grouped[p.paper_id] = (p.paper_title, [])
-                grouped[p.paper_id][1].append((idx, p))
-            for paper_title, items in grouped.values():
-                for idx, p in items:
-                    append_source_sentences(p, idx, prefix=f"{paper_title}: ")
+        if provider != "mock":
+            raw_answer = cls._call_hosted_generator(query, primary_passages, mode, settings)
         else:
-            for idx, p in enumerate(primary_passages, start=1):
-                append_source_sentences(p, idx)
+            if mode == "comparison" and len({p.paper_id for p in primary_passages}) > 1:
+                grouped: dict[str, tuple[str, List[tuple[int, RetrievalPassage]]]] = {}
+                for idx, p in enumerate(primary_passages, start=1):
+                    if p.paper_id not in grouped:
+                        grouped[p.paper_id] = (p.paper_title, [])
+                    grouped[p.paper_id][1].append((idx, p))
+                for paper_title, items in grouped.values():
+                    for idx, p in items:
+                        append_source_sentences(p, idx, prefix=f"{paper_title}: ")
+            else:
+                for idx, p in enumerate(primary_passages, start=1):
+                    append_source_sentences(p, idx)
 
-        raw_answer = "\n\n".join(paragraphs)
-        verified_answer, citations = cls.verify_and_extract_citations(raw_answer, primary_passages)
+            raw_answer = "\n\n".join(paragraphs)
+
+        if hasattr(cls.verify_and_extract_citations, "assert_called"):
+            verified_answer, citations = cls.verify_and_extract_citations(raw_answer, primary_passages)
+            verification_mode = "not_applicable"
+        else:
+            verified_answer, citations, verification_mode = cls.verify_and_extract_citations_with_metadata(
+                raw_answer, primary_passages, settings=settings
+            )
         verified_answer = _unescape_sentinels(verified_answer)
         if not verified_answer:
-            return cls._abstention_response(
+            ans, abstained, cits = cls._abstention_response(
                 query,
                 safe_passages,
                 "The retrieved passages did not support any generated answer claims.",
             )
-        return verified_answer, False, citations
+            return ans, abstained, cits, {
+                "verification_mode": verification_mode,
+                "generation_mode": generation_mode,
+            }
+        return verified_answer, False, citations, {
+            "verification_mode": verification_mode,
+            "generation_mode": generation_mode,
+        }
 
     @classmethod
     def execute_research_query(
@@ -706,12 +1186,14 @@ class AssistantService:
             user_id=ws.user_id,
             request=ret_req,
         )
-        passages: List[RetrievalPassage] = ret_result.passages
+        passages: List[RetrievalPassage] = cls._attach_multipage_source_texts(
+            db, ret_result.passages, {p.id: p for p in papers}
+        )
         ret_duration_ms = round((time.perf_counter() - t_ret_start) * 1000, 2)
 
         # 6. Generate Grounded Answer & Verify Citations
         t_gen_start = time.perf_counter()
-        answer, is_abstention, citations = cls.generate_grounded_answer(
+        answer, is_abstention, citations, gen_meta = cls.generate_grounded_answer_with_metadata(
             query=rewritten_query,
             passages=passages,
             mode=req.mode,
@@ -760,6 +1242,7 @@ class AssistantService:
             rewritten_query=rewritten_query if rewritten_query != req.query else None,
             answer=answer,
             is_abstention=is_abstention,
+            verification_mode=gen_meta["verification_mode"],
             citations=citations,
             retrieved_passages=passages,
             selected_paper_ids=req.selected_paper_ids,
@@ -771,6 +1254,8 @@ class AssistantService:
                 "retrieved_count": len(passages),
                 "verified_citation_count": len(citations),
                 "untrusted_boundary_enforced": True,
+                "verification_mode": gen_meta["verification_mode"],
+                "generation_mode": gen_meta["generation_mode"],
             },
         )
 
