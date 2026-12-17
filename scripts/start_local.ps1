@@ -142,6 +142,7 @@ Write-Host "============================================================" -Foreg
 Push-Location $ProjectRoot
 $backendProc = $null
 $frontendProc = $null
+$workerProc = $null
 $backendTreePids = @()
 $frontendTreePids = @()
 
@@ -207,6 +208,15 @@ try {
         Write-Host "Database is up to date at latest migration head." -ForegroundColor Green
     }
 
+    # Processing jobs require the standalone worker as well as the HTTP API.
+    if (-not $FrontendOnly) {
+        $workerProc = Start-Process -FilePath $pythonExe `
+            -ArgumentList "-m", "worker.main" `
+            -WorkingDirectory $ProjectRoot -WindowStyle Hidden -PassThru
+        Start-Sleep -Milliseconds 800
+        if ($workerProc.HasExited) { throw "Processing worker failed to start." }
+    }
+
     # Launch Servers
     if ($FrontendOnly) {
         if (-not (Test-PortAvailable $HostAddress $FrontendPort)) {
@@ -223,14 +233,33 @@ try {
             exit 1
         }
         Write-Host "[2/2] Launching Backend only on http://${HostAddress}:${BackendPort}..." -ForegroundColor Cyan
-        & $uvicornExe backend.app.main:app --host $HostAddress --port $BackendPort --reload
-        $exitCode = if ($LASTEXITCODE) { $LASTEXITCODE } else { 0 }
+        $backendProc = Start-Process -FilePath $pythonExe `
+            -ArgumentList "-m", "uvicorn", "backend.app.main:app", "--host", $HostAddress, "--port", "$BackendPort", "--reload" `
+            -WorkingDirectory $ProjectRoot `
+            -WindowStyle Hidden -PassThru
+
+        Start-Sleep -Milliseconds 800
+        if ($backendProc.HasExited) {
+            Write-Error "Backend process failed to start (exit code $($backendProc.ExitCode))."
+            exit 1
+        }
+
+        while (-not $backendProc.HasExited -and -not $workerProc.HasExited) {
+            Start-Sleep -Milliseconds 500
+        }
+        if ($backendProc.HasExited -and $backendProc.ExitCode -ne 0) {
+            $exitCode = $backendProc.ExitCode
+        } elseif ($workerProc.HasExited -and $workerProc.ExitCode -ne 0) {
+            $exitCode = $workerProc.ExitCode
+        } elseif ($backendProc.HasExited -or $workerProc.HasExited) {
+            $exitCode = 1
+        }
     } else {
         Write-Host "[2/3] Starting FastAPI Backend on http://${HostAddress}:${BackendPort}..." -ForegroundColor Green
         $backendProc = Start-Process -FilePath $pythonExe `
             -ArgumentList "-m", "uvicorn", "backend.app.main:app", "--host", $HostAddress, "--port", "$BackendPort" `
             -WorkingDirectory $ProjectRoot `
-            -PassThru
+            -WindowStyle Hidden -PassThru
 
         Start-Sleep -Milliseconds 800
         if ($backendProc.HasExited) {
@@ -245,7 +274,7 @@ try {
         $frontendProc = Start-Process -FilePath $npmCmd `
             -ArgumentList "run", "dev", "--", "--host", $HostAddress, "--port", "$FrontendPort" `
             -WorkingDirectory $frontendDir `
-            -PassThru
+            -WindowStyle Hidden -PassThru
 
         Write-Host ""
         Write-Host "Both servers are running concurrently:" -ForegroundColor Cyan
@@ -254,14 +283,16 @@ try {
         Write-Host "Press Ctrl+C to stop both servers (or close this window)." -ForegroundColor Yellow
 
         # Monitor loop
-        while (-not $backendProc.HasExited -and -not $frontendProc.HasExited) {
+        while (-not $backendProc.HasExited -and -not $frontendProc.HasExited -and -not $workerProc.HasExited) {
             Start-Sleep -Milliseconds 500
         }
         if ($backendProc.HasExited -and $backendProc.ExitCode -ne 0) {
             $exitCode = $backendProc.ExitCode
         } elseif ($frontendProc.HasExited -and $frontendProc.ExitCode -ne 0) {
             $exitCode = $frontendProc.ExitCode
-        } elseif ($backendProc.HasExited -or $frontendProc.HasExited) {
+        } elseif ($workerProc.HasExited -and $workerProc.ExitCode -ne 0) {
+            $exitCode = $workerProc.ExitCode
+        } elseif ($backendProc.HasExited -or $frontendProc.HasExited -or $workerProc.HasExited) {
             $exitCode = 1
         }
     }
@@ -271,6 +302,9 @@ try {
     }
     if ($frontendProc -and $frontendProc.HasExited -and $frontendProc.ExitCode -ne 0 -and $exitCode -eq 0) {
         $exitCode = $frontendProc.ExitCode
+    }
+    if ($workerProc -and $workerProc.HasExited -and $workerProc.ExitCode -ne 0 -and $exitCode -eq 0) {
+        $exitCode = $workerProc.ExitCode
     }
     Write-Host "`nStopping server processes..." -ForegroundColor Yellow
     # 1. Attempt graceful exit if possible
@@ -299,6 +333,9 @@ try {
 
     # 2. Bounded forced process-tree cleanup
     $cleanupFailed = $false
+    if ($workerProc) {
+        $cleanupFailed = (Stop-OwnedProcessTree -RootPid $workerProc.Id -TrackedPids @()) -or $cleanupFailed
+    }
     if ($backendProc) {
         $cleanupFailed = (Stop-OwnedProcessTree -RootPid $backendProc.Id -TrackedPids $backendTreePids) -or $cleanupFailed
     }

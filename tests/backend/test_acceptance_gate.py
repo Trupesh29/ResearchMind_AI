@@ -384,6 +384,9 @@ def test_runner_explicit_paper_b_input_selection_path(tmp_path):
     }
     manifest_file.write_text(__import__("json").dumps(manifest_data), encoding="utf-8")
 
+    custom_a_pdf = tmp_path / "paper_a_fixture.pdf"
+    custom_a_pdf.write_bytes(_create_minimal_pdf_bytes("Paper A baseline fixture."))
+
     (
         real_pdf_src,
         real_bytes,
@@ -395,6 +398,7 @@ def test_runner_explicit_paper_b_input_selection_path(tmp_path):
         b_manifest_entry,
     ) = resolve_runner_paper_inputs(
         temp_dir=tmp_path,
+        paper_a_path=custom_a_pdf,
         paper_b_path=custom_b_pdf,
         paper_b_manifest=manifest_file,
     )

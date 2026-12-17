@@ -556,7 +556,7 @@ def run_evaluation(
     from sqlalchemy.pool import NullPool
     from backend.app.core.config import Settings
     from backend.app.db.bootstrap import bootstrap_default_user
-    from backend.app.db.models import Chunk, Paper, Workspace
+    from backend.app.db.models import Chunk, Paper
     from backend.app.schemas.retrieval import RetrievalQueryRequest
     from backend.app.services.index_service import build_and_publish_workspace_index
     from backend.app.services.retrieval_service import retrieve_passages
@@ -853,7 +853,7 @@ def _workspace_source_diff_sha256(root: Path) -> str:
     from sqlalchemy.pool import NullPool
     from backend.app.core.config import Settings
     from backend.app.db.bootstrap import bootstrap_default_user
-    from backend.app.db.models import Chunk, IndexChunk, Paper, ProcessingJob, Workspace
+    from backend.app.db.models import Chunk, IndexChunk, Paper, ProcessingJob
     from backend.app.db.session import set_session_factory
     from backend.app.main import app
     from backend.app.schemas.retrieval import RetrievalQueryRequest
@@ -1122,7 +1122,7 @@ def run_real_corpus_evaluation(
     frozen_dir_override: Path | str | None = None,
     overlap_check_paths: list[Path | str] | None = None,
 ) -> dict[str, Any]:
-    from backend.app.db.session import get_session_factory, set_session_factory
+    from backend.app.db.session import set_session_factory
     from backend.app.main import app
 
     required_modes = {"sparse", "dense", "hybrid"}
