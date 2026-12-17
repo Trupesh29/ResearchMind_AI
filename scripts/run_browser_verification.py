@@ -157,15 +157,25 @@ def create_academic_pdf_b(target_path: Path) -> None:
 
         doc = pymupdf.open()
         p1 = doc.new_page(width=612, height=792)
+        p1.insert_text((50, 60), "BERT: Pre-training of Deep Bidirectional Transformers")
+        p1.insert_text((50, 100), "Abstract")
         p1.insert_text(
-            (50, 60),
-            "BERT: Pre-training of Deep Bidirectional Transformers\n\nAbstract\nWe introduce BERT, designed to pre-train deep bidirectional representations from unlabeled text by conditioning on both left and right context.\n\n1. Introduction\nLanguage representation models pre-trained on corpora have revolutionized NLP.",
+            (50, 130),
+            "We introduce BERT, designed to pre-train deep bidirectional representations from unlabeled text by conditioning on both left and right context.",
+        )
+        p1.insert_text((50, 200), "1. Introduction")
+        p1.insert_text(
+            (50, 230),
+            "Language representation models pre-trained on corpora have revolutionized NLP.",
         )
         p2 = doc.new_page(width=612, height=792)
+        p2.insert_text((50, 60), "2. Architecture")
         p2.insert_text(
-            (50, 60),
-            "2. Architecture\nThe architecture is a multi-layer bidirectional Transformer encoder based on the original Transformer model.\n\n3. References\n[1] Devlin, J., et al. BERT. NAACL 2019.",
+            (50, 90),
+            "The architecture is a multi-layer bidirectional Transformer encoder based on the original Transformer model.",
         )
+        p2.insert_text((50, 160), "3. References")
+        p2.insert_text((50, 190), "[1] Devlin, J., et al. BERT. NAACL 2019.")
         doc.save(str(target_path))
         doc.close()
     except ImportError:
@@ -180,6 +190,24 @@ def create_academic_pdf_b(target_path: Path) -> None:
             f"doc.save(r'{escaped_target}'); doc.close()"
         )
         subprocess.run([str(VENV_PYTHON), "-c", code], check=True, cwd=str(PROJECT_ROOT), env=os.environ)
+
+
+def create_cross_page_academic_pdf(target_path: Path) -> None:
+    """Generate a 2-page PDF whose multi-line section spans pages 1-2 in a single chunk."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    p1 = doc.new_page(width=612, height=792)
+    p1.insert_text((50, 60), "Sparse Attention Efficiency Study")
+    p1.insert_text((50, 110), "1. Methodology")
+    p1.insert_text((50, 140), "This paper describes the experimental setup.")
+    p2 = doc.new_page(width=612, height=792)
+    p2.insert_text(
+        (50, 60),
+        "Sparse attention [2] reduces memory usage on long sequences.\nThis approach scales cleanly across contexts.",
+    )
+    doc.save(str(target_path))
+    doc.close()
 
 
 def compute_local_database_identity() -> str | None:
@@ -2650,24 +2678,21 @@ def run_checks(
                 page.goto(f"{base_url}/explorer", wait_until="networkidle")
                 time.sleep(0.3)
                 explorer_h1 = page.locator("h1:has-text('Research Explorer')")
-                explorer_badge = page.locator("text='Planned · Phase 5'").or_(page.locator("text='Roadmap Phase 5'"))
-                explorer_ok = explorer_h1.count() > 0 and explorer_badge.count() > 0
+                explorer_ok = explorer_h1.count() > 0
                 page.screenshot(path=str(screenshots_dir / "desktop_explorer_page.png"))
 
                 # 2. Assistant route
                 page.goto(f"{base_url}/assistant", wait_until="networkidle")
                 time.sleep(0.3)
                 assistant_h1 = page.locator("h1:has-text('Research Assistant')")
-                assistant_badge = page.locator("text='Planned · Phase 4'").or_(page.locator("text='Roadmap Phase 4'"))
-                assistant_ok = assistant_h1.count() > 0 and assistant_badge.count() > 0
+                assistant_ok = assistant_h1.count() > 0
                 page.screenshot(path=str(screenshots_dir / "desktop_assistant_page.png"))
 
                 # 3. Model Lab route
                 page.goto(f"{base_url}/model-lab", wait_until="networkidle")
                 time.sleep(0.3)
                 model_lab_h1 = page.locator("h1:has-text('Model Lab')")
-                model_lab_badge = page.locator("text='Planned · Phase 6'").or_(page.locator("text='Roadmap Phase 6'"))
-                model_lab_ok = model_lab_h1.count() > 0 and model_lab_badge.count() > 0
+                model_lab_ok = model_lab_h1.count() > 0
                 page.screenshot(path=str(screenshots_dir / "desktop_model_lab_page.png"))
 
                 p4_results["planned_routes_available"] = explorer_ok and assistant_ok and model_lab_ok

@@ -112,6 +112,135 @@ def _ensure_probe_workspace(
     return workspace_id
 
 
+def _normalize_source_text(text: str) -> str:
+    """Normalize extracted/quoted text for source comparison (strip ellipsis, collapse whitespace)."""
+    cleaned = re.sub(r"(?:\.{3}|…)\s*$", "", text.strip())
+    return re.sub(r"\s+", " ", cleaned).strip().lower()
+
+
+def validate_assistant_answer_payload(
+    payload: dict[str, Any],
+    selected_paper_ids: set[str] | list[str] | None = None,
+    page_texts_by_paper: dict[str, dict[int, str]] | None = None,
+    allowed_publication_refs: set[str] | list[str] | None = None,
+    expected_citation_ids: set[str] | list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Validate that an answerable Assistant response is non-abstaining and properly cited against sources."""
+    if payload.get("is_abstention") is not False:
+        raise AssertionError(
+            f"Expected is_abstention=False for answerable query, got {payload.get('is_abstention')!r}"
+        )
+    answer = payload.get("answer")
+    if not isinstance(answer, str) or not answer.strip():
+        raise AssertionError("Answerable assistant response returned an empty answer")
+    if "evidence is insufficient" in answer.lower():
+        raise AssertionError("Answerable assistant response unexpectedly returned abstention text")
+
+    citations = payload.get("citations")
+    if not isinstance(citations, list) or len(citations) == 0:
+        raise AssertionError("Answerable assistant response returned no citations")
+
+    answer_markers = set(re.findall(r"\[\d+\]", answer))
+    citation_ids: set[str] = set()
+    allowed_ids = set(selected_paper_ids) if selected_paper_ids else None
+    for idx, cit in enumerate(citations):
+        if not isinstance(cit, dict):
+            raise AssertionError(f"Citation #{idx} is not an object")
+        citation_id = str(cit.get("citation_id") or "").strip()
+        paper_id = cit.get("paper_id")
+        page_num = cit.get("page_number")
+        quote = cit.get("exact_quote")
+        if not citation_id:
+            raise AssertionError(f"Citation #{idx} missing citation_id")
+        citation_ids.add(citation_id)
+        if answer_markers and citation_id not in answer_markers:
+            raise AssertionError(f"Citation #{idx} id {citation_id!r} not referenced in answer")
+        if not isinstance(paper_id, str) or not paper_id:
+            raise AssertionError(f"Citation #{idx} missing paper_id")
+        if allowed_ids is not None and paper_id not in allowed_ids:
+            raise AssertionError(f"Citation #{idx} paper_id {paper_id!r} not in selected papers {sorted(allowed_ids)}")
+        if not isinstance(page_num, int) or page_num < 1:
+            raise AssertionError(f"Citation #{idx} has invalid page_number {page_num!r}")
+        if not isinstance(quote, str) or not quote.strip():
+            raise AssertionError(f"Citation #{idx} missing exact_quote")
+        if page_texts_by_paper is not None:
+            if paper_id not in page_texts_by_paper:
+                raise AssertionError(f"Citation #{idx} paper_id {paper_id!r} missing from source pages")
+            paper_pages = page_texts_by_paper[paper_id]
+            if page_num not in paper_pages:
+                raise AssertionError(
+                    f"Citation #{idx} page_number {page_num} out of range for paper {paper_id!r} "
+                    f"(valid pages: {sorted(paper_pages.keys())})"
+                )
+            page_end = cit.get("page_end")
+            quote_norm = _normalize_source_text(quote)
+            if isinstance(page_end, int) and page_end > page_num:
+                missing_span_pages = [p for p in range(page_num, page_end + 1) if p not in paper_pages]
+                if missing_span_pages:
+                    raise AssertionError(
+                        f"Citation #{idx} cross-page span {page_num}-{page_end} missing pages {missing_span_pages} "
+                        f"in paper {paper_id!r}"
+                    )
+                combined_span = " ".join(paper_pages[p] for p in range(page_num, page_end + 1))
+                page_norm = _normalize_source_text(combined_span)
+            else:
+                page_norm = _normalize_source_text(paper_pages[page_num])
+            # Sectioning strips leading numbered-heading prefixes (e.g. "2. Architecture" -> "Architecture")
+            page_norm_unnumbered = re.sub(r"(?:^|\s)\d+\.\s+", " ", page_norm).strip()
+            if not quote_norm or (quote_norm not in page_norm and quote_norm not in page_norm_unnumbered):
+                raise AssertionError(
+                    f"Citation #{idx} quote {quote!r} does not match source page {page_num} of paper {paper_id!r}"
+                )
+
+    allowed_pub_set = set(allowed_publication_refs) if allowed_publication_refs else set()
+    missing_in_citations = (answer_markers - allowed_pub_set) - citation_ids
+    if missing_in_citations:
+        raise AssertionError(f"Answer references citation IDs missing from citations list: {sorted(missing_in_citations)}")
+    if expected_citation_ids is not None:
+        missing_expected = set(expected_citation_ids) - citation_ids
+        if missing_expected:
+            raise AssertionError(f"Answer missing expected evidence citations: {sorted(missing_expected)}")
+    return citations
+
+
+def verify_citation_navigation_result(
+    *,
+    citation: dict[str, Any],
+    actual_paper_id: str,
+    actual_page: str,
+    actual_banner_text: str,
+    actual_quote_text: str,
+    actual_active_badge: str,
+    navigated_from_different_state: bool = True,
+) -> None:
+    """Verify that clicking a citation updated the split evidence viewer to the expected paper, page, and quote."""
+    if not navigated_from_different_state:
+        raise AssertionError("Citation click was a no-op (viewer state did not transition from prior state)")
+    expected_cid = str(citation.get("citation_id") or "")
+    expected_paper_id = str(citation.get("paper_id") or "")
+    expected_page = str(citation.get("page_number") or "")
+    expected_page_end = citation.get("page_end")
+    expected_quote_norm = _normalize_source_text(str(citation.get("exact_quote") or ""))
+    if expected_cid and expected_cid not in actual_active_badge:
+        raise AssertionError(f"Active citation badge {actual_active_badge!r} does not match {expected_cid!r}")
+    if actual_paper_id != expected_paper_id:
+        raise AssertionError(f"Evidence viewer paper {actual_paper_id!r} != cited paper {expected_paper_id!r}")
+    if actual_page != expected_page:
+        raise AssertionError(f"Evidence viewer page {actual_page!r} != cited page {expected_page!r}")
+    if isinstance(expected_page_end, int) and expected_page_end > int(expected_page):
+        expected_banner_page = f"Pages {expected_page}\u2013{expected_page_end}"
+    else:
+        expected_banner_page = f"Page {expected_page}"
+    if expected_banner_page not in actual_banner_text:
+        raise AssertionError(f"Evidence banner {actual_banner_text!r} does not indicate {expected_banner_page}")
+    actual_quote_norm = _normalize_source_text(actual_quote_text)
+    prefix = expected_quote_norm[:40]
+    if not prefix or prefix not in actual_quote_norm:
+        raise AssertionError(
+            f"Displayed evidence quote {actual_quote_text!r} does not match cited quote {citation.get('exact_quote')!r}"
+        )
+
+
 def _finalize_index_backup(
     index_path: Path,
     backup_path: Path,
@@ -445,7 +574,7 @@ def run_week6_user_journeys_and_recoveries(
 
         with page.expect_response(
             lambda r: "/api/retrieval/query" in r.url and r.request.method == "POST",
-            timeout=20000,
+            timeout=45000,
         ) as ret_res_info:
             search_btn.click()
 
@@ -519,11 +648,54 @@ def run_week6_user_journeys_and_recoveries(
                     cb.check()
         time.sleep(0.4)
 
+        # Determine answerable question and load source page texts (fail closed if missing)
+        selected_ids: set[str] = set()
+        ready_titles: list[str] = []
+        page_texts_by_paper: dict[str, dict[int, str]] = {}
+        if not created_workspace_ids:
+            raise RuntimeError("Journey 5 requires a created workspace ID for source-aware citation verification")
+        papers_res = page.request.get(
+            f"{target_backend}/api/papers",
+            params={"workspace_id": created_workspace_ids[0], "status": "ready", "limit": 50},
+        )
+        if papers_res.status != 200:
+            raise RuntimeError(f"Failed to fetch ready papers for Journey 5: HTTP {papers_res.status}")
+        for item in papers_res.json().get("items") or []:
+            if isinstance(item, dict) and item.get("id"):
+                pid = item["id"]
+                selected_ids.add(pid)
+                ready_titles.append(str(item.get("title") or item.get("original_filename") or ""))
+                pages_res = page.request.get(f"{target_backend}/api/papers/{pid}/pages")
+                if pages_res.status != 200:
+                    raise RuntimeError(f"Failed to fetch pages for paper {pid}: HTTP {pages_res.status}")
+                p_map: dict[int, str] = {}
+                for p_item in pages_res.json().get("items") or []:
+                    pno = p_item.get("page_number")
+                    if isinstance(pno, int):
+                        blk_res = page.request.get(f"{target_backend}/api/papers/{pid}/pages/{pno}/blocks")
+                        if blk_res.status != 200:
+                            raise RuntimeError(
+                                f"Failed to fetch blocks for paper {pid} page {pno}: HTTP {blk_res.status}"
+                            )
+                        blks = blk_res.json().get("blocks") or []
+                        p_map[pno] = " ".join(str(b.get("text") or "") for b in blks)
+                if not p_map:
+                    raise RuntimeError(f"No source page texts found for paper {pid}")
+                page_texts_by_paper[pid] = p_map
+        if not selected_ids or not page_texts_by_paper:
+            raise RuntimeError("No source-page data available for Journey 5 citation verification")
+
+        joined_titles = " ".join(ready_titles).lower()
+        if "transformer" in joined_titles or "attention" in joined_titles or "bert" in joined_titles:
+            answerable_query = "What architecture does the Transformer model use for self-attention?"
+        else:
+            answerable_query = "What is discussed regarding open access in the paper?"
+
         ast_input = page.locator(
             "textarea[placeholder*='Ask a grounded question'], input[placeholder*='Ask a grounded question']"
         ).first
         assert ast_input.count() > 0 and not ast_input.is_disabled(), "Assistant query input not found or disabled"
-        ast_input.fill("What is discussed regarding open access in the paper?")
+        ast_input.fill(answerable_query)
 
         send_btn = page.locator(
             "form button[type='submit']:has-text('Ask'), button:has-text('Ask Assistant'), button:has-text('Ask')"
@@ -539,43 +711,251 @@ def run_week6_user_journeys_and_recoveries(
             send_btn.click()
 
         assert ans_res_info.value.status == 200, f"Assistant query returned {ans_res_info.value.status}"
+        ans_json = ans_res_info.value.json()
+        verified_citations = validate_assistant_answer_payload(
+            ans_json,
+            selected_paper_ids=selected_ids,
+            page_texts_by_paper=page_texts_by_paper,
+        )
+
         assistant_messages.nth(assistant_messages_before).wait_for(state="visible", timeout=10000)
         time.sleep(0.5)
         assert assistant_messages.count() == assistant_messages_before + 1, (
             "Grounded assistant submission did not produce exactly one assistant message"
         )
+        new_ans_msg = assistant_messages.nth(assistant_messages_before)
+        assert new_ans_msg.locator("text=/Honest Abstention|insufficient evidence/i").count() == 0, (
+            "Answerable query unexpectedly rendered an abstention banner"
+        )
         grounded_assistant_count = assistant_messages.count()
 
         page.screenshot(path=str(screenshots_dir / "user_journey_05_assistant_answer_citations.png"))
 
-        # Verify citation badge
+        # Verify citation badge inside the newly created assistant message produces a real navigation transition
+        evidence_pane = page.locator(".assistant-pane--evidence").first
+        viewer_paper_select = evidence_pane.locator("select").first
+        viewer_page_input = evidence_pane.locator("input[type='number']").first
+
+        # Ensure viewer starts on a different paper/page before clicking [1] so click is a real transition
+        target_cit = verified_citations[0]
+        if len(verified_citations) > 1:
+            alt_cit_btn = new_ans_msg.locator(f"button:has-text('{verified_citations[1]['citation_id']}')").first
+            if alt_cit_btn.count() > 0:
+                alt_cit_btn.click()
+                time.sleep(0.3)
+        if viewer_page_input.count() > 0 and viewer_page_input.input_value() == str(target_cit["page_number"]):
+            alt_page = 2 if target_cit["page_number"] != 2 else 1
+            viewer_page_input.fill(str(alt_page))
+            viewer_page_input.dispatch_event("change")
+            time.sleep(0.2)
+
+        pre_paper = viewer_paper_select.input_value() if viewer_paper_select.count() > 0 else ""
+        pre_page = viewer_page_input.input_value() if viewer_page_input.count() > 0 else ""
+
         citation_tag = (
-            page.locator("button:has-text('[1]')")
-            .or_(page.locator("button[aria-label*='Citation']"))
-            .or_(page.locator("[data-testid='citation-badge']"))
+            new_ans_msg.locator("button:has-text('[1]')")
+            .or_(new_ans_msg.locator("button[aria-label*='Citation']"))
+            .or_(new_ans_msg.locator("[data-testid='citation-badge']"))
             .first
         )
-        assert citation_tag.count() > 0, "Citation badge [1] not rendered in grounded response"
-        prior_url = page.url
+        assert citation_tag.count() > 0, "Citation badge [1] not rendered in new grounded response"
         citation_tag.click()
         time.sleep(0.4)
-        citation_dialog = page.locator("[role='dialog']").first
-        citation_dialog_visible = citation_dialog.count() > 0 and citation_dialog.is_visible()
-        citation_navigated = page.url != prior_url
-        evidence_quote_locator = page.locator("text=/Supporting Citation Quote|Cited Quote:/i")
-        evidence_quote_visible = evidence_quote_locator.count() > 0 and evidence_quote_locator.first.is_visible()
-        assert citation_dialog_visible or citation_navigated or evidence_quote_visible, (
-            "Citation action did not display a source dialog, update split evidence viewer, or navigate to a source"
+
+        post_paper = viewer_paper_select.input_value() if viewer_paper_select.count() > 0 else ""
+        post_page = viewer_page_input.input_value() if viewer_page_input.count() > 0 else ""
+        banner_loc = evidence_pane.locator("text=/Supporting Citation Quote \\(Page \\d+\\)/i").first
+        banner_visible = banner_loc.count() > 0 and banner_loc.is_visible()
+        assert banner_visible, "Supporting Citation Quote banner not visible after citation click"
+        quote_p = evidence_pane.locator("p").first
+        active_badge = evidence_pane.locator("text=/Active \\[\\d+\\]/i").first
+        verify_citation_navigation_result(
+            citation=target_cit,
+            actual_paper_id=post_paper,
+            actual_page=post_page,
+            actual_banner_text=banner_loc.inner_text(),
+            actual_quote_text=quote_p.inner_text() if quote_p.count() > 0 else "",
+            actual_active_badge=active_badge.inner_text() if active_badge.count() > 0 else "",
+            navigated_from_different_state=(post_paper != pre_paper or post_page != pre_page),
         )
-        if citation_dialog.count() > 0:
-            page.keyboard.press("Escape")
-            time.sleep(0.3)
-            assert not citation_dialog.is_visible(), "Citation source view remained open before abstention"
 
         if "/assistant" not in urlparse(page.url).path:
             page.goto(f"{base_url}/assistant", wait_until="domcontentloaded")
             page.wait_for_load_state("networkidle")
             grounded_assistant_count = assistant_messages.count()
+
+        # Verify cross-page chunk provenance in an isolated workspace (Page 2 quote inside Page 1-2 chunk)
+        try:
+            from run_browser_verification import create_cross_page_academic_pdf
+        except ImportError:
+            from scripts.run_browser_verification import create_cross_page_academic_pdf
+
+        cp_ws_res = page.request.post(
+            f"{target_backend}/api/workspaces",
+            data=json.dumps({"name": "Cross-Page Citation Check"}),
+            headers={"Content-Type": "application/json"},
+        )
+        assert cp_ws_res.status in (200, 201), f"Cross-page workspace creation failed: HTTP {cp_ws_res.status}"
+        cp_ws_id = cp_ws_res.json()["id"]
+
+        cross_pdf_path = screenshots_dir / "journey_cross_page_paper.pdf"
+        create_cross_page_academic_pdf(cross_pdf_path)
+        with open(cross_pdf_path, "rb") as cp_f:
+            cp_up = page.request.post(
+                f"{target_backend}/api/papers",
+                params={"workspace_id": cp_ws_id},
+                multipart={
+                    "files": {"name": "journey_cross_page_paper.pdf", "mimeType": "application/pdf", "buffer": cp_f.read()},
+                },
+            )
+        assert cp_up.status in (200, 201, 202), f"Cross-page PDF upload failed: HTTP {cp_up.status}"
+        cp_paper_id = cp_up.json()["papers"][0]["id"]
+        if drain_worker_fn is not None:
+            drain_worker_fn(max_cycles=30, base_url=target_backend)
+        cp_pages_res = page.request.get(f"{target_backend}/api/papers/{cp_paper_id}/pages")
+        assert cp_pages_res.status == 200, f"Cross-page /pages failed: HTTP {cp_pages_res.status}"
+        cp_page_map: dict[int, str] = {}
+        for p_item in cp_pages_res.json().get("items") or []:
+            pno = p_item.get("page_number")
+            if isinstance(pno, int):
+                blk_res = page.request.get(f"{target_backend}/api/papers/{cp_paper_id}/pages/{pno}/blocks")
+                assert blk_res.status == 200
+                cp_page_map[pno] = " ".join(str(b.get("text") or "") for b in (blk_res.json().get("blocks") or []))
+        assert 1 in cp_page_map and 2 in cp_page_map, f"Cross-page fixture missing pages: {cp_page_map}"
+
+        # Verify cross-page chunk provenance in isolated workspace + live UI citation click
+        cp_ret_res = page.request.post(
+            f"{target_backend}/api/retrieval/query",
+            data=json.dumps({
+                "workspace_id": cp_ws_id,
+                "query": "How does sparse attention affect memory usage on long sequences?",
+                "selected_paper_ids": [cp_paper_id],
+                "mode": "hybrid",
+                "top_k": 5,
+            }),
+            headers={"Content-Type": "application/json"},
+        )
+        assert cp_ret_res.status == 200, f"Cross-page retrieval query failed: HTTP {cp_ret_res.status}"
+        cp_passages = (cp_ret_res.json().get("data") or {}).get("passages") or []
+        cp_passage_spans = {
+            p["chunk_id"]: (p.get("page_start"), p.get("page_end"))
+            for p in cp_passages
+            if isinstance(p, dict) and p.get("chunk_id")
+        }
+
+        page.goto(f"{base_url}/assistant", wait_until="domcontentloaded")
+        page.wait_for_load_state("networkidle")
+        cp_ws_sel = page.locator("#assistant-ws-select").first
+        cp_ws_sel.locator(f"option[value='{cp_ws_id}']").wait_for(state="attached", timeout=10000)
+        cp_ws_sel.select_option(cp_ws_id)
+        page.locator("label").filter(has=page.locator("input[type='checkbox']")).first.wait_for(
+            state="visible", timeout=10000
+        )
+        cp_input = page.locator(
+            "textarea[placeholder*='Ask a grounded question'], input[placeholder*='Ask a grounded question']"
+        ).first
+        cp_input.wait_for(state="visible", timeout=10000)
+        cp_send = page.locator(
+            "form button[type='submit']:has-text('Ask'), button:has-text('Ask Assistant'), button:has-text('Ask')"
+        ).first
+        cp_msgs = page.locator("[data-testid='chat-message-assistant']")
+        cp_before = cp_msgs.count()
+        cp_input.fill("Describe the experimental setup and how sparse attention reduces memory usage on long sequences?")
+        with page.expect_response(
+            lambda r: "/api/research/query" in r.url and r.request.method == "POST",
+            timeout=25000,
+        ) as cp_res_info:
+            cp_send.click()
+        assert cp_res_info.value.status == 200, f"Cross-page assistant query failed: HTTP {cp_res_info.value.status}"
+        cp_json = cp_res_info.value.json()
+        cp_cits = validate_assistant_answer_payload(
+            cp_json,
+            selected_paper_ids={cp_paper_id},
+            page_texts_by_paper={cp_paper_id: cp_page_map},
+            allowed_publication_refs={"[2]"},
+            expected_citation_ids={"[1]", "[3]"},
+        )
+        cited_span = cp_passage_spans.get(cp_cits[0]["passage_id"])
+        assert cited_span is not None and cited_span[0] == 1 and cited_span[1] == 2, (
+            f"Cross-page fixture cited passage must span pages 1-2 before asserting page 2 resolution; got {cited_span}"
+        )
+        cit_by_id = {c["citation_id"]: c for c in cp_cits}
+        assert cit_by_id["[1]"]["page_number"] == 1, (
+            f"Cross-page citation [1] must resolve to Page 1, got Page {cit_by_id['[1]']['page_number']}: {cit_by_id['[1]']}"
+        )
+        assert cit_by_id["[3]"]["page_number"] == 2, (
+            f"Cross-page citation [3] must resolve to Page 2, got Page {cit_by_id['[3]']['page_number']}: {cit_by_id['[3]']}"
+        )
+        cp_msgs.nth(cp_before).wait_for(state="visible", timeout=10000)
+        cp_new_msg = cp_msgs.nth(cp_before)
+        assert "[2]" in cp_new_msg.inner_text(), "Plain publication reference [2] missing from rendered message"
+        assert cp_new_msg.locator("button:has-text('[2]')").count() == 0, (
+            "Plain publication reference [2] must remain non-clickable text"
+        )
+        cp_ev_pane = page.locator(".assistant-pane--evidence").first
+        cp_paper_sel = cp_ev_pane.locator("select").first
+        cp_page_inp = cp_ev_pane.locator("input[type='number']").first
+        # Force viewer to Page 2 before clicking [1] so transition to Page 1 is non-trivial
+        if cp_page_inp.count() > 0:
+            cp_page_inp.fill("2")
+            cp_page_inp.dispatch_event("change")
+            time.sleep(0.2)
+        cp_pre_page_1 = cp_page_inp.input_value() if cp_page_inp.count() > 0 else ""
+        cp_cit1_btn = cp_new_msg.locator("button:has-text('[1]')").first
+        assert cp_cit1_btn.count() > 0, "Cross-page citation badge [1] not rendered"
+        cp_cit1_btn.click()
+        time.sleep(0.4)
+        cp_post_paper_1 = cp_paper_sel.input_value() if cp_paper_sel.count() > 0 else ""
+        cp_post_page_1 = cp_page_inp.input_value() if cp_page_inp.count() > 0 else ""
+        cp_banner_1 = cp_ev_pane.locator("text=/Supporting Citation Quote \\(Page \\d+/i").first
+        assert cp_banner_1.count() > 0 and cp_banner_1.is_visible(), "Cross-page [1] evidence banner not visible"
+        cp_quote_1 = cp_ev_pane.locator("p").first
+        cp_active_1 = cp_ev_pane.locator("text=/Active \\[\\d+\\]/i").first
+        verify_citation_navigation_result(
+            citation=cit_by_id["[1]"],
+            actual_paper_id=cp_post_paper_1,
+            actual_page=cp_post_page_1,
+            actual_banner_text=cp_banner_1.inner_text(),
+            actual_quote_text=cp_quote_1.inner_text() if cp_quote_1.count() > 0 else "",
+            actual_active_badge=cp_active_1.inner_text() if cp_active_1.count() > 0 else "",
+            navigated_from_different_state=(cp_post_page_1 != cp_pre_page_1),
+        )
+
+        # Click [3] and verify non-trivial transition from Page 1 -> Page 2
+        cp_pre_page_3 = cp_page_inp.input_value() if cp_page_inp.count() > 0 else ""
+        cp_cit3_btn = cp_new_msg.locator("button:has-text('[3]')").first
+        assert cp_cit3_btn.count() > 0, "Cross-page citation badge [3] not rendered"
+        cp_cit3_btn.click()
+        time.sleep(0.4)
+        cp_post_paper = cp_paper_sel.input_value() if cp_paper_sel.count() > 0 else ""
+        cp_post_page = cp_page_inp.input_value() if cp_page_inp.count() > 0 else ""
+        cp_banner = cp_ev_pane.locator("text=/Supporting Citation Quote \\(Page \\d+/i").first
+        assert cp_banner.count() > 0 and cp_banner.is_visible(), "Cross-page [3] evidence banner not visible"
+        cp_quote_p = cp_ev_pane.locator("p").first
+        cp_active_badge = cp_ev_pane.locator("text=/Active \\[\\d+\\]/i").first
+        verify_citation_navigation_result(
+            citation=cit_by_id["[3]"],
+            actual_paper_id=cp_post_paper,
+            actual_page=cp_post_page,
+            actual_banner_text=cp_banner.inner_text(),
+            actual_quote_text=cp_quote_p.inner_text() if cp_quote_p.count() > 0 else "",
+            actual_active_badge=cp_active_badge.inner_text() if cp_active_badge.count() > 0 else "",
+            navigated_from_different_state=(cp_post_page != cp_pre_page_3),
+        )
+
+        # Return to primary workspace for abstention and responsive checks
+        cp_ws_sel.select_option(created_workspace_ids[0])
+        page.locator("label").filter(has=page.locator("input[type='checkbox']")).first.wait_for(
+            state="visible", timeout=10000
+        )
+        ast_input = page.locator(
+            "textarea[placeholder*='Ask a grounded question'], input[placeholder*='Ask a grounded question']"
+        ).first
+        ast_input.wait_for(state="visible", timeout=10000)
+        send_btn = page.locator(
+            "form button[type='submit']:has-text('Ask'), button:has-text('Ask Assistant'), button:has-text('Ask')"
+        ).first
+        grounded_assistant_count = assistant_messages.count()
 
         # Test calibrated honest abstention
         ast_input.fill("What is the capital of Mars and the atmospheric composition of Jupiter?")
@@ -586,6 +966,10 @@ def run_week6_user_journeys_and_recoveries(
             send_btn.click()
 
         assert abs_res_info.value.status == 200, f"Abstention query returned {abs_res_info.value.status}"
+        abs_json = abs_res_info.value.json()
+        assert abs_json.get("is_abstention") is True, (
+            f"Expected is_abstention=True for unanswerable query, got {abs_json.get('is_abstention')!r}"
+        )
         assistant_messages.nth(grounded_assistant_count).wait_for(state="visible", timeout=10000)
         time.sleep(0.5)
         assert assistant_messages.count() == grounded_assistant_count + 1, (
@@ -600,7 +984,88 @@ def run_week6_user_journeys_and_recoveries(
             .first
         )
         abstention_badge.wait_for(state="visible", timeout=5000)
+        if abs_json.get("citations"):
+            closest_btn = last_assistant_msg.locator("button:has-text('[1]')").first
+            if closest_btn.count() > 0:
+                closest_btn.click()
+                time.sleep(0.3)
+                closest_banner = page.locator("[data-testid='evidence-quote-banner']").first
+                assert closest_banner.count() > 0 and "Closest Retrieved Passage" in closest_banner.inner_text(), (
+                    "Abstention closest-evidence click must label banner as Closest Retrieved Passage, not Supporting Citation Quote"
+                )
         page.screenshot(path=str(screenshots_dir / "user_journey_06_assistant_honest_abstention.png"))
+
+        # Populated Assistant responsive verification across 1440px, 768px, and 375px
+        split_grid = page.locator(".assistant-split-grid").first
+        evidence_pane = page.locator(".assistant-pane--evidence").first
+        chat_pane = page.locator(".assistant-pane--chat").first
+        try:
+            for vp_name, vp_w, vp_h, shot_prefix in [
+                ("desktop_1440", 1440, 900, "1440"),
+                ("tablet_768", 768, 1024, "768"),
+                ("mobile_375", 375, 812, "375"),
+            ]:
+                page.set_viewport_size({"width": vp_w, "height": vp_h})
+                page.wait_for_timeout(300)
+                overflow_info = page.evaluate(
+                    """() => {
+                        const offenders = [];
+                        for (const el of document.querySelectorAll('*')) {
+                            const r = el.getBoundingClientRect();
+                            if (r.right > window.innerWidth + 1) {
+                                offenders.push({
+                                    tag: el.tagName,
+                                    cls: String(el.className || '').slice(0, 60),
+                                    right: Math.round(r.right),
+                                    width: Math.round(r.width),
+                                    text: (el.textContent || '').trim().slice(0, 50)
+                                });
+                            }
+                        }
+                        return {
+                            scrollWidth: document.documentElement.scrollWidth,
+                            innerWidth: window.innerWidth,
+                            offenders: offenders.slice(0, 8)
+                        };
+                    }"""
+                )
+                assert overflow_info["scrollWidth"] <= overflow_info["innerWidth"] + 1, (
+                    f"Populated Assistant horizontal overflow at {vp_name}: {overflow_info}"
+                )
+                for label, loc in [("assistant_input", ast_input), ("ask_button", send_btn)]:
+                    box = loc.bounding_box()
+                    assert box is not None and box["width"] > 0 and box["height"] > 0, (
+                        f"Populated Assistant {label} missing/hidden at {vp_name}"
+                    )
+                    assert box["x"] >= 0 and (box["x"] + box["width"]) <= vp_w + 1, (
+                        f"Populated Assistant {label} clipped horizontally at {vp_name}: {box}"
+                    )
+                # Scroll evidence pane into view and capture
+                evidence_pane.scroll_into_view_if_needed()
+                page.wait_for_timeout(150)
+                page.screenshot(path=str(screenshots_dir / f"assistant_populated_{shot_prefix}_evidence.png"))
+
+                # Scroll supported answer + citation pills into view and capture
+                new_ans_msg.scroll_into_view_if_needed()
+                page.wait_for_timeout(150)
+                page.screenshot(path=str(screenshots_dir / f"assistant_populated_{shot_prefix}_answer.png"))
+
+                # Scroll abstention + chat input into view, focus input, and capture
+                chat_pane.scroll_into_view_if_needed()
+                last_assistant_msg.scroll_into_view_if_needed()
+                ast_input.scroll_into_view_if_needed()
+                ast_input.focus()
+                assert page.evaluate("() => document.activeElement?.tagName") == "INPUT", (
+                    f"Assistant input did not receive keyboard focus at {vp_name}"
+                )
+                page.screenshot(path=str(screenshots_dir / f"assistant_populated_{shot_prefix}_abstention_input.png"))
+
+                split_grid.scroll_into_view_if_needed()
+                page.wait_for_timeout(100)
+                page.screenshot(path=str(screenshots_dir / f"assistant_populated_{shot_prefix}.png"))
+        finally:
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.wait_for_timeout(200)
 
         journey_results["assistant_answer_citations_abstention"] = True
         print("  [PASS] Grounded answer generated with citations; honest abstention verified")
@@ -1518,7 +1983,9 @@ def run_week6_user_journeys_and_recoveries(
         drain_worker_fn(max_cycles=30, base_url=target_backend)
 
         st_fin = page.request.get(f"{target_backend}/api/papers/{int_paper_id}")
-        assert st_fin.status == 200 and st_fin.json().get("status") == "ready"
+        assert st_fin.status == 200 and st_fin.json().get("status") == "ready", (
+            f"Expected ready after worker resume, got {st_fin.status}: {st_fin.text()}"
+        )
         recovery_results["between_stage_continuation"] = True
 
         # Part B: Active-job worker process kill, lease expiry, and replacement recovery

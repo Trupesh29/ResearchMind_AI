@@ -3040,3 +3040,173 @@ def test_simulation_error_filter_enforces_specific_url_and_rejects_unrelated_err
         runner_console_accepts_as_expected("TypeError: Cannot read properties at http://localhost:8000/api/ready")
         is False
     )
+
+
+def test_validate_assistant_answer_payload_rejects_abstention_with_citations():
+    """An abstention response containing closest-evidence citations must fail the answerable gate."""
+    from scripts.browser_acceptance_journeys import validate_assistant_answer_payload
+
+    abstention_payload = {
+        "is_abstention": True,
+        "answer": "Evidence is insufficient in the selected papers to answer this question.",
+        "citations": [
+            {
+                "citation_id": "[1]",
+                "paper_id": "paper-1",
+                "page_number": 1,
+                "exact_quote": "Closest passage text.",
+            }
+        ],
+    }
+    with pytest.raises(AssertionError, match="is_abstention=False"):
+        validate_assistant_answer_payload(abstention_payload, selected_paper_ids={"paper-1"})
+
+    valid_payload = {
+        "is_abstention": False,
+        "answer": "The Transformer uses stacked self-attention layers [1].",
+        "citations": [
+            {
+                "citation_id": "[1]",
+                "paper_id": "paper-1",
+                "page_number": 2,
+                "exact_quote": "The Transformer model architecture follows an encoder-decoder structure.",
+            }
+        ],
+    }
+    cits = validate_assistant_answer_payload(valid_payload, selected_paper_ids={"paper-1"})
+    assert len(cits) == 1
+
+
+def test_validate_assistant_answer_payload_rejects_bad_page_quote_and_noop_nav():
+    """Source-aware citation checks reject out-of-range pages, wrong quotes/papers, ID mismatches, and no-op clicks."""
+    from scripts.browser_acceptance_journeys import (
+        validate_assistant_answer_payload,
+        verify_citation_navigation_result,
+    )
+
+    source_pages = {
+        "paper-1": {
+            1: "Abstract We propose the Transformer architecture based entirely on self-attention.",
+            2: "2. Methodology The Transformer model architecture follows an encoder-decoder structure.",
+        }
+    }
+
+    # 1. Out-of-range page_number=999999 must fail
+    bad_page = {
+        "is_abstention": False,
+        "answer": "The Transformer uses self-attention [1].",
+        "citations": [{"citation_id": "[1]", "paper_id": "paper-1", "page_number": 999999, "exact_quote": "self-attention"}],
+    }
+    with pytest.raises(AssertionError, match="out of range"):
+        validate_assistant_answer_payload(bad_page, selected_paper_ids={"paper-1"}, page_texts_by_paper=source_pages)
+
+    # 2. Wrong quote for page 1 must fail
+    bad_quote = {
+        "is_abstention": False,
+        "answer": "The Transformer uses self-attention [1].",
+        "citations": [
+            {"citation_id": "[1]", "paper_id": "paper-1", "page_number": 1, "exact_quote": "Completely fabricated quote."}
+        ],
+    }
+    with pytest.raises(AssertionError, match="does not match source page"):
+        validate_assistant_answer_payload(bad_quote, selected_paper_ids={"paper-1"}, page_texts_by_paper=source_pages)
+
+    # 3. Citation ID mismatch between answer and citations must fail
+    bad_cid = {
+        "is_abstention": False,
+        "answer": "The Transformer uses self-attention [2].",
+        "citations": [
+            {"citation_id": "[1]", "paper_id": "paper-1", "page_number": 1, "exact_quote": "Transformer architecture"}
+        ],
+    }
+    with pytest.raises(AssertionError, match="not referenced in answer"):
+        validate_assistant_answer_payload(bad_cid, selected_paper_ids={"paper-1"}, page_texts_by_paper=source_pages)
+
+    # 4. Valid truncated quote matches normalized source page
+    good_payload = {
+        "is_abstention": False,
+        "answer": "The Transformer follows an encoder-decoder structure [1].",
+        "citations": [
+            {
+                "citation_id": "[1]",
+                "paper_id": "paper-1",
+                "page_number": 2,
+                "exact_quote": "The Transformer   model architecture follows an encoder-decoder...",
+            }
+        ],
+    }
+    assert len(validate_assistant_answer_payload(good_payload, {"paper-1"}, source_pages)) == 1
+
+    # 5. No-op citation navigation must fail
+    with pytest.raises(AssertionError, match="no-op"):
+        verify_citation_navigation_result(
+            citation=good_payload["citations"][0],
+            actual_paper_id="paper-1",
+            actual_page="2",
+            actual_banner_text="Supporting Citation Quote (Page 2):",
+            actual_quote_text='"The Transformer model architecture follows an encoder-decoder..."',
+            actual_active_badge="Active [1]",
+            navigated_from_different_state=False,
+        )
+
+
+def test_validate_assistant_answer_payload_allows_fixture_pub_ref_and_rejects_missing_evidence():
+    """Validator accepts fixture-declared plain pub refs [2] while rejecting missing evidence [3] and blanket unmatched markers."""
+    from scripts.browser_acceptance_journeys import validate_assistant_answer_payload
+
+    source_pages = {
+        "paper-cp": {
+            1: "1. Methodology This paper describes the experimental setup.",
+            2: "Sparse attention [2] reduces memory usage on long sequences.",
+        }
+    }
+    valid_payload = {
+        "is_abstention": False,
+        "answer": "Setup [1]. Sparse attention [2] reduces memory usage [3].",
+        "citations": [
+            {
+                "citation_id": "[1]",
+                "paper_id": "paper-cp",
+                "page_number": 1,
+                "exact_quote": "This paper describes the experimental setup.",
+            },
+            {
+                "citation_id": "[3]",
+                "paper_id": "paper-cp",
+                "page_number": 2,
+                "exact_quote": "Sparse attention [2] reduces memory usage on long sequences.",
+            },
+        ],
+    }
+
+    # Without fixture-specific allowed_publication_refs, unmatched [2] is still rejected (no blanket allowance)
+    with pytest.raises(AssertionError, match=r"missing from citations list: \['\[2\]'\]"):
+        validate_assistant_answer_payload(
+            valid_payload,
+            selected_paper_ids={"paper-cp"},
+            page_texts_by_paper=source_pages,
+        )
+
+    # With fixture-specific allowed_publication_refs={"[2]"} and expected_citation_ids={"[1]", "[3]"}, payload passes
+    cits = validate_assistant_answer_payload(
+        valid_payload,
+        selected_paper_ids={"paper-cp"},
+        page_texts_by_paper=source_pages,
+        allowed_publication_refs={"[2]"},
+        expected_citation_ids={"[1]", "[3]"},
+    )
+    assert [c["citation_id"] for c in cits] == ["[1]", "[3]"]
+
+    # Removing [3] evidence record still fails
+    missing_3_payload = {
+        **valid_payload,
+        "citations": [valid_payload["citations"][0]],
+    }
+    with pytest.raises(AssertionError, match=r"missing from citations list: \['\[3\]'\]"):
+        validate_assistant_answer_payload(
+            missing_3_payload,
+            selected_paper_ids={"paper-cp"},
+            page_texts_by_paper=source_pages,
+            allowed_publication_refs={"[2]"},
+            expected_citation_ids={"[1]", "[3]"},
+        )
