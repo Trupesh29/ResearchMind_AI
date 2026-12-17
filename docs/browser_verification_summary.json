@@ -4,7 +4,7 @@
     "base_url": "http://127.0.0.1:51436",
     "output_dir": "F:\\Projects\\ResearchMind AI\\artifacts\\browser_verification",
     "summary_path": "F:\\Projects\\ResearchMind AI\\docs\\browser_verification_summary.json",
-    "timestamp": "2026-12-06T18:48:34Z",
+    "timestamp": "2026-12-17T05:26:05Z",
     "headless": true,
     "search_delay_ms": 0,
     "runtime_profile": {
@@ -55,7 +55,7 @@
   "routes": {
     "landing": {
       "title": "ResearchMind AI \u2014 Universal Research Document Analyzer",
-      "status_pill": "Backend Connected\u00b7 SQLite Ready",
+      "status_pill": "Connected",
       "active_nav": "Home"
     },
     "dashboard": {
@@ -103,7 +103,7 @@
     "tab_focus_style": {
       "tag": "A",
       "boxShadow": "rgb(245, 245, 247) 0px 0px 0px 2px, rgb(0, 122, 255) 0px 0px 0px 4px",
-      "outline": "rgb(255, 255, 255) none 3px"
+      "outline": "3px none rgb(255, 255, 255)"
     }
   },
   "overflow_checks": {
@@ -155,10 +155,10 @@
     }
   },
   "api_states": {
-    "connected_status_text": "Backend Connected\u00b7 SQLite Ready",
+    "connected_status_text": "Connected",
     "offline_banner_visible": true,
     "offline_banner_text": "Backend Connection Error: NETWORK_ERROR: Unable to connect to the ResearchMind API server. Please ensure the backend is running.\nRetry Connection",
-    "recovered_status_text": "Backend Connected\u00b7 SQLite Ready",
+    "recovered_status_text": "Connected",
     "recovered_successfully": true
   },
   "unexpected_console_errors": [],
@@ -177,7 +177,7 @@
     },
     {
       "method": "GET",
-      "url": "http://127.0.0.1:51436/api/papers/93010cb8-41e6-4a95-99de-c7f26cb19bea/chunks?section=abstract&limit=100",
+      "url": "http://127.0.0.1:51436/api/papers/8b26309b-392f-4599-bcdf-a89903f0da51/chunks?section=abstract&limit=100",
       "failure": "net::ERR_FAILED"
     },
     {
@@ -230,7 +230,7 @@
       "version": 2,
       "model_name": "sentence-transformers/all-MiniLM-L6-v2",
       "dimension": 384,
-      "chunk_count": 6,
+      "chunk_count": 8,
       "ui_model_verified": true,
       "ui_dim_verified": true,
       "ui_norm_verified": true,
@@ -240,7 +240,7 @@
     },
     "transient_failure_recovery": true,
     "observed_indexing_recovery": {
-      "paper_id": "b67d7f14-f988-47f7-8b5d-5cc5c6c91d9b",
+      "paper_id": "7bbcba4a-e1be-4a88-9a0d-790858790f3e",
       "initial_failure_observed": true,
       "reprocess_triggered": true,
       "final_status": "ready",

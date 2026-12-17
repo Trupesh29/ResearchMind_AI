@@ -1,0 +1,199 @@
+{
+  "model_name": "cross-encoder/nli-deberta-v3-xsmall",
+  "model_revision": "a150876415327c80daeff35ca6f68f5ed8cf5c24",
+  "entailment_threshold": 0.55,
+  "contradiction_threshold": 0.55,
+  "total_cases": 20,
+  "tp": 6,
+  "fp": 0,
+  "tn": 12,
+  "fn": 2,
+  "accuracy": 0.9,
+  "precision": 1.0,
+  "recall": 0.75,
+  "false_support_rate": 0.0,
+  "total_ms": 1468.54,
+  "mean_ms_per_case": 73.43,
+  "cases": [
+    {
+      "id": "dir_1",
+      "category": "direct_entailment",
+      "expected": true,
+      "predicted": true,
+      "correct": true,
+      "latency_ms": 171.19,
+      "quote": "The Transformer achieves 28.4 BLEU on the WMT 2014 English-to-German translation task."
+    },
+    {
+      "id": "dir_2",
+      "category": "direct_entailment",
+      "expected": true,
+      "predicted": true,
+      "correct": true,
+      "latency_ms": 74.28,
+      "quote": "BERT is pre-trained using masked language modeling and next sentence prediction."
+    },
+    {
+      "id": "dir_3",
+      "category": "direct_entailment",
+      "expected": true,
+      "predicted": true,
+      "correct": true,
+      "latency_ms": 69.78,
+      "quote": "Dropout with probability 0.1 was applied during training to prevent overfitting."
+    },
+    {
+      "id": "dir_4",
+      "category": "direct_entailment",
+      "expected": true,
+      "predicted": true,
+      "correct": true,
+      "latency_ms": 74.54,
+      "quote": "All experiments were evaluated on a single NVIDIA V100 GPU with batch size 32."
+    },
+    {
+      "id": "para_1",
+      "category": "paraphrase_entailment",
+      "expected": true,
+      "predicted": false,
+      "correct": false,
+      "latency_ms": 58.48,
+      "quote": ""
+    },
+    {
+      "id": "para_2",
+      "category": "paraphrase_entailment",
+      "expected": true,
+      "predicted": true,
+      "correct": true,
+      "latency_ms": 66.2,
+      "quote": "The encoder maps an input sequence of symbol representations to continuous representations."
+    },
+    {
+      "id": "para_3",
+      "category": "paraphrase_entailment",
+      "expected": true,
+      "predicted": false,
+      "correct": false,
+      "latency_ms": 68.6,
+      "quote": ""
+    },
+    {
+      "id": "para_4",
+      "category": "paraphrase_entailment",
+      "expected": true,
+      "predicted": true,
+      "correct": true,
+      "latency_ms": 74.97,
+      "quote": "Removing positional encodings degrades translation quality on long sentences."
+    },
+    {
+      "id": "con_1",
+      "category": "semantic_contradiction",
+      "expected": false,
+      "predicted": false,
+      "correct": true,
+      "latency_ms": 67.83,
+      "quote": ""
+    },
+    {
+      "id": "con_2",
+      "category": "semantic_contradiction",
+      "expected": false,
+      "predicted": false,
+      "correct": true,
+      "latency_ms": 68.43,
+      "quote": ""
+    },
+    {
+      "id": "con_3",
+      "category": "semantic_contradiction",
+      "expected": false,
+      "predicted": false,
+      "correct": true,
+      "latency_ms": 64.41,
+      "quote": ""
+    },
+    {
+      "id": "con_4",
+      "category": "semantic_contradiction",
+      "expected": false,
+      "predicted": false,
+      "correct": true,
+      "latency_ms": 60.82,
+      "quote": ""
+    },
+    {
+      "id": "num_1",
+      "category": "numeric_mismatch",
+      "expected": false,
+      "predicted": false,
+      "correct": true,
+      "latency_ms": 71.48,
+      "quote": ""
+    },
+    {
+      "id": "num_2",
+      "category": "numeric_mismatch",
+      "expected": false,
+      "predicted": false,
+      "correct": true,
+      "latency_ms": 74.18,
+      "quote": ""
+    },
+    {
+      "id": "num_3",
+      "category": "numeric_mismatch",
+      "expected": false,
+      "predicted": false,
+      "correct": true,
+      "latency_ms": 65.91,
+      "quote": ""
+    },
+    {
+      "id": "num_4",
+      "category": "numeric_mismatch",
+      "expected": false,
+      "predicted": false,
+      "correct": true,
+      "latency_ms": 76.36,
+      "quote": ""
+    },
+    {
+      "id": "neu_1",
+      "category": "unrelated_neutral",
+      "expected": false,
+      "predicted": false,
+      "correct": true,
+      "latency_ms": 65.67,
+      "quote": ""
+    },
+    {
+      "id": "neu_2",
+      "category": "unrelated_neutral",
+      "expected": false,
+      "predicted": false,
+      "correct": true,
+      "latency_ms": 78.4,
+      "quote": ""
+    },
+    {
+      "id": "neu_3",
+      "category": "unrelated_neutral",
+      "expected": false,
+      "predicted": false,
+      "correct": true,
+      "latency_ms": 58.89,
+      "quote": ""
+    },
+    {
+      "id": "neu_4",
+      "category": "unrelated_neutral",
+      "expected": false,
+      "predicted": false,
+      "correct": true,
+      "latency_ms": 57.84,
+      "quote": ""
+    }
+  ]
+}
