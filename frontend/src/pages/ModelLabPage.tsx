@@ -78,7 +78,6 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
             >
               Model Lab
             </h1>
-            <Badge variant="neutral">Planned · Phase 6</Badge>
           </div>
           <p
             style={{
@@ -261,11 +260,24 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
             }}
           >
             <div>
-              <h3 style={{ fontSize: "18px", fontWeight: 700, margin: "0 0 4px 0" }}>
+              <h3
+                style={{
+                  fontSize: "18px",
+                  fontWeight: 700,
+                  margin: "0 0 4px 0",
+                }}
+              >
                 SciCite Evaluation Benchmark Results
               </h3>
-              <p style={{ fontSize: "13px", color: "var(--text-secondary)", margin: 0 }}>
-                Held-out evaluation over 1,861 unseen citation contexts with zero train/test leakage.
+              <p
+                style={{
+                  fontSize: "13px",
+                  color: "var(--text-secondary)",
+                  margin: 0,
+                }}
+              >
+                Held-out evaluation over 1,861 unseen citation contexts with
+                zero train/test leakage.
               </p>
             </div>
             <div style={{ display: "flex", gap: "8px" }}>
@@ -291,13 +303,31 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                 border: "1px solid var(--hairline)",
               }}
             >
-              <div style={{ fontSize: "12px", color: "var(--text-secondary)", fontWeight: 600 }}>
+              <div
+                style={{
+                  fontSize: "12px",
+                  color: "var(--text-secondary)",
+                  fontWeight: 600,
+                }}
+              >
                 TEST ACCURACY
               </div>
-              <div style={{ fontSize: "28px", fontWeight: 700, color: "var(--text-primary)", margin: "4px 0" }}>
+              <div
+                style={{
+                  fontSize: "28px",
+                  fontWeight: 700,
+                  color: "var(--text-primary)",
+                  margin: "4px 0",
+                }}
+              >
                 {(testReport.accuracy * 100).toFixed(2)}%
               </div>
-              <div style={{ fontSize: "11px", color: "var(--green-text, #248a3d)" }}>
+              <div
+                style={{
+                  fontSize: "11px",
+                  color: "var(--green-text, #248a3d)",
+                }}
+              >
                 +22.89% over Majority Baseline
               </div>
             </div>
@@ -310,10 +340,23 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                 border: "1px solid var(--hairline)",
               }}
             >
-              <div style={{ fontSize: "12px", color: "var(--text-secondary)", fontWeight: 600 }}>
+              <div
+                style={{
+                  fontSize: "12px",
+                  color: "var(--text-secondary)",
+                  fontWeight: 600,
+                }}
+              >
                 MACRO-F1 SCORE
               </div>
-              <div style={{ fontSize: "28px", fontWeight: 700, color: "var(--blue-action)", margin: "4px 0" }}>
+              <div
+                style={{
+                  fontSize: "28px",
+                  fontWeight: 700,
+                  color: "var(--blue-action)",
+                  margin: "4px 0",
+                }}
+              >
                 {testReport.macro_f1.toFixed(4)}
               </div>
               <div style={{ fontSize: "11px", color: "var(--text-secondary)" }}>
@@ -329,10 +372,23 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                 border: "1px solid var(--hairline)",
               }}
             >
-              <div style={{ fontSize: "12px", color: "var(--text-secondary)", fontWeight: 600 }}>
+              <div
+                style={{
+                  fontSize: "12px",
+                  color: "var(--text-secondary)",
+                  fontWeight: 600,
+                }}
+              >
                 WEIGHTED F1
               </div>
-              <div style={{ fontSize: "28px", fontWeight: 700, color: "var(--text-primary)", margin: "4px 0" }}>
+              <div
+                style={{
+                  fontSize: "28px",
+                  fontWeight: 700,
+                  color: "var(--text-primary)",
+                  margin: "4px 0",
+                }}
+              >
                 {testReport.weighted_f1.toFixed(4)}
               </div>
               <div style={{ fontSize: "11px", color: "var(--text-secondary)" }}>
@@ -348,22 +404,53 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                 border: "1px solid var(--hairline)",
               }}
             >
-              <div style={{ fontSize: "12px", color: "var(--text-secondary)", fontWeight: 600 }}>
+              <div
+                style={{
+                  fontSize: "12px",
+                  color: "var(--text-secondary)",
+                  fontWeight: 600,
+                }}
+              >
                 DISTILBERT TRIAL
               </div>
-              <div style={{ fontSize: "18px", fontWeight: 700, color: "var(--text-primary)", margin: "10px 0" }}>
+              <div
+                style={{
+                  fontSize: "18px",
+                  fontWeight: 700,
+                  color: "var(--text-primary)",
+                  margin: "10px 0",
+                }}
+              >
                 Step 15 Resumed
               </div>
-              <div style={{ fontSize: "11px", color: "var(--green-text, #248a3d)" }}>
+              <div
+                style={{
+                  fontSize: "11px",
+                  color: "var(--green-text, #248a3d)",
+                }}
+              >
                 Checkpoint integrity verified
               </div>
             </div>
           </div>
 
           {/* Confusion Matrix and Per-Class Breakdown */}
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px", flexWrap: "wrap" }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "1fr 1fr",
+              gap: "24px",
+              flexWrap: "wrap",
+            }}
+          >
             <div>
-              <h4 style={{ fontSize: "14px", fontWeight: 600, margin: "0 0 12px 0" }}>
+              <h4
+                style={{
+                  fontSize: "14px",
+                  fontWeight: 600,
+                  margin: "0 0 12px 0",
+                }}
+              >
                 Test Split Confusion Matrix
               </h4>
               <div
@@ -375,10 +462,19 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                   overflowX: "auto",
                 }}
               >
-                <table style={{ width: "100%", fontSize: "12px", borderCollapse: "collapse", textAlign: "center" }}>
+                <table
+                  style={{
+                    width: "100%",
+                    fontSize: "12px",
+                    borderCollapse: "collapse",
+                    textAlign: "center",
+                  }}
+                >
                   <thead>
                     <tr style={{ borderBottom: "1px solid var(--hairline)" }}>
-                      <th style={{ padding: "6px", textAlign: "left" }}>True \ Pred</th>
+                      <th style={{ padding: "6px", textAlign: "left" }}>
+                        True \ Pred
+                      </th>
                       <th style={{ padding: "6px" }}>Background</th>
                       <th style={{ padding: "6px" }}>Method</th>
                       <th style={{ padding: "6px" }}>Result</th>
@@ -386,24 +482,41 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                   </thead>
                   <tbody>
                     {testReport.classes.map((cls: string, rIdx: number) => (
-                      <tr key={cls} style={{ borderBottom: "1px solid var(--hairline)" }}>
-                        <td style={{ padding: "6px", textAlign: "left", fontWeight: 600 }}>{cls}</td>
-                        {testReport.confusion_matrix[rIdx].map((cnt: number, cIdx: number) => {
-                          const isDiag = rIdx === cIdx;
-                          return (
-                            <td
-                              key={cIdx}
-                              style={{
-                                padding: "6px",
-                                background: isDiag ? "var(--blue-surface)" : "transparent",
-                                fontWeight: isDiag ? 700 : 400,
-                                color: isDiag ? "var(--blue-action)" : "var(--text-secondary)",
-                              }}
-                            >
-                              {cnt}
-                            </td>
-                          );
-                        })}
+                      <tr
+                        key={cls}
+                        style={{ borderBottom: "1px solid var(--hairline)" }}
+                      >
+                        <td
+                          style={{
+                            padding: "6px",
+                            textAlign: "left",
+                            fontWeight: 600,
+                          }}
+                        >
+                          {cls}
+                        </td>
+                        {testReport.confusion_matrix[rIdx].map(
+                          (cnt: number, cIdx: number) => {
+                            const isDiag = rIdx === cIdx;
+                            return (
+                              <td
+                                key={cIdx}
+                                style={{
+                                  padding: "6px",
+                                  background: isDiag
+                                    ? "var(--blue-surface)"
+                                    : "transparent",
+                                  fontWeight: isDiag ? 700 : 400,
+                                  color: isDiag
+                                    ? "var(--blue-action)"
+                                    : "var(--text-secondary)",
+                                }}
+                              >
+                                {cnt}
+                              </td>
+                            );
+                          },
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -412,7 +525,13 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
             </div>
 
             <div>
-              <h4 style={{ fontSize: "14px", fontWeight: 600, margin: "0 0 12px 0" }}>
+              <h4
+                style={{
+                  fontSize: "14px",
+                  fontWeight: 600,
+                  margin: "0 0 12px 0",
+                }}
+              >
                 Per-Class Performance
               </h4>
               <div
@@ -423,26 +542,58 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                   padding: "12px",
                 }}
               >
-                <table style={{ width: "100%", fontSize: "12px", borderCollapse: "collapse", textAlign: "center" }}>
+                <table
+                  style={{
+                    width: "100%",
+                    fontSize: "12px",
+                    borderCollapse: "collapse",
+                    textAlign: "center",
+                  }}
+                >
                   <thead>
                     <tr style={{ borderBottom: "1px solid var(--hairline)" }}>
-                      <th style={{ padding: "6px", textAlign: "left" }}>Intent Class</th>
+                      <th style={{ padding: "6px", textAlign: "left" }}>
+                        Intent Class
+                      </th>
                       <th style={{ padding: "6px" }}>Precision</th>
                       <th style={{ padding: "6px" }}>Recall</th>
                       <th style={{ padding: "6px" }}>F1-Score</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {Object.entries(testReport.per_class).map(([k, v]: [string, any]) => (
-                      <tr key={k} style={{ borderBottom: "1px solid var(--hairline)" }}>
-                        <td style={{ padding: "6px", textAlign: "left", fontWeight: 600 }}>{k}</td>
-                        <td style={{ padding: "6px" }}>{(v.precision * 100).toFixed(1)}%</td>
-                        <td style={{ padding: "6px" }}>{(v.recall * 100).toFixed(1)}%</td>
-                        <td style={{ padding: "6px", fontWeight: 700, color: "var(--text-primary)" }}>
-                          {(v.f1_score * 100).toFixed(1)}%
-                        </td>
-                      </tr>
-                    ))}
+                    {Object.entries(testReport.per_class).map(
+                      ([k, v]: [string, any]) => (
+                        <tr
+                          key={k}
+                          style={{ borderBottom: "1px solid var(--hairline)" }}
+                        >
+                          <td
+                            style={{
+                              padding: "6px",
+                              textAlign: "left",
+                              fontWeight: 600,
+                            }}
+                          >
+                            {k}
+                          </td>
+                          <td style={{ padding: "6px" }}>
+                            {(v.precision * 100).toFixed(1)}%
+                          </td>
+                          <td style={{ padding: "6px" }}>
+                            {(v.recall * 100).toFixed(1)}%
+                          </td>
+                          <td
+                            style={{
+                              padding: "6px",
+                              fontWeight: 700,
+                              color: "var(--text-primary)",
+                            }}
+                          >
+                            {(v.f1_score * 100).toFixed(1)}%
+                          </td>
+                        </tr>
+                      ),
+                    )}
                   </tbody>
                 </table>
               </div>

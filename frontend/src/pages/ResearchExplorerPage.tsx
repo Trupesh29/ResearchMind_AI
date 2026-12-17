@@ -33,7 +33,9 @@ interface ResearchExplorerPageProps {
 export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
   onNavigate,
 }) => {
-  const [activeTab, setActiveTab] = useState<"overview" | "summaries" | "comparison" | "experiments">("overview");
+  const [activeTab, setActiveTab] = useState<
+    "overview" | "summaries" | "comparison" | "experiments"
+  >("overview");
   const [papers, setPapers] = useState<PaperItem[]>([]);
   const [selectedPaperId, setSelectedPaperId] = useState<string>("");
   const [selectedPaperBId, setSelectedPaperBId] = useState<string>("");
@@ -43,13 +45,20 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [discoveryWarning, setDiscoveryWarning] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [summaryData, setSummaryData] = useState<PaperSummaryResponse | null>(null);
-  const [sectionsData, setSectionsData] = useState<PaperSectionsResponse | null>(null);
-  const [comparisonData, setComparisonData] = useState<ComparisonMatrixResponse | null>(null);
-  const [experimentsData, setExperimentsData] = useState<ExperimentExtractResponse | null>(null);
+  const [summaryData, setSummaryData] = useState<PaperSummaryResponse | null>(
+    null,
+  );
+  const [sectionsData, setSectionsData] =
+    useState<PaperSectionsResponse | null>(null);
+  const [comparisonData, setComparisonData] =
+    useState<ComparisonMatrixResponse | null>(null);
+  const [experimentsData, setExperimentsData] =
+    useState<ExperimentExtractResponse | null>(null);
   const [exportingReport, setExportingReport] = useState<boolean>(false);
   const [exportSuccess, setExportSuccess] = useState<string | null>(null);
-  const [activeCitation, setActiveCitation] = useState<SummaryCitation | null>(null);
+  const [activeCitation, setActiveCitation] = useState<SummaryCitation | null>(
+    null,
+  );
   const pairGenerationRef = useRef(0);
 
   // Load available papers
@@ -59,7 +68,9 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
       const failures: string[] = [];
       const hasUsablePapers = false;
       try {
-        const storedWsId = localStorage.getItem("researchmind_selected_workspace_id");
+        const storedWsId = localStorage.getItem(
+          "researchmind_selected_workspace_id",
+        );
         let wsList: { id: string; name: string }[] = [];
         try {
           wsList = await api.listAllWorkspaces();
@@ -92,7 +103,9 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
           if (allPapers.length > 0) {
             setPapers(allPapers);
             setSelectedPaperId(allPapers[0].id);
-            const sameWsPaperB = allPapers.slice(1).find((p) => p.workspace_id === allPapers[0].workspace_id);
+            const sameWsPaperB = allPapers
+              .slice(1)
+              .find((p) => p.workspace_id === allPapers[0].workspace_id);
             setSelectedPaperBId(sameWsPaperB?.id || "");
             if (failures.length > 0) {
               setDiscoveryWarning(
@@ -133,11 +146,14 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
     setActionError(null);
     const paperA = papers.find((paper) => paper.id === paperId);
     const paperB = papers.find(
-      (paper) => paper.id === selectedPaperBId && paper.workspace_id === paperA?.workspace_id,
+      (paper) =>
+        paper.id === selectedPaperBId &&
+        paper.workspace_id === paperA?.workspace_id,
     );
     if (!paperB || paperB.id === paperId) {
       const replacement = papers.find(
-        (paper) => paper.id !== paperId && paper.workspace_id === paperA?.workspace_id,
+        (paper) =>
+          paper.id !== paperId && paper.workspace_id === paperA?.workspace_id,
       );
       setSelectedPaperBId(replacement?.id || "");
     }
@@ -181,10 +197,20 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
   };
 
   const handleFetchComparison = async () => {
-    if (discoveryLoading || discoveryError || !selectedPaperId || !selectedPaperBId) return;
+    if (
+      discoveryLoading ||
+      discoveryError ||
+      !selectedPaperId ||
+      !selectedPaperBId
+    )
+      return;
     const activePaper = papers.find((p) => p.id === selectedPaperId);
     const paperB = papers.find((p) => p.id === selectedPaperBId);
-    if (!activePaper || !paperB || activePaper.workspace_id !== paperB.workspace_id) {
+    if (
+      !activePaper ||
+      !paperB ||
+      activePaper.workspace_id !== paperB.workspace_id
+    ) {
       setActionError("Choose Paper A and Paper B from the same workspace.");
       return;
     }
@@ -195,7 +221,11 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
     setActionError(null);
     try {
       const wsId = activePaper.workspace_id;
-      const compRes = await intelligenceApi.getComparison(wsId, requestPaperAId, requestPaperBId);
+      const compRes = await intelligenceApi.getComparison(
+        wsId,
+        requestPaperAId,
+        requestPaperBId,
+      );
       if (pairGenerationRef.current !== requestGeneration) return;
       setComparisonData(compRes);
     } catch (e) {
@@ -236,7 +266,10 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
     setActionError(null);
     try {
       const activePaper = papers.find((p) => p.id === requestPaperId);
-      const wsId = activePaper?.workspace_id || localStorage.getItem("researchmind_selected_workspace_id") || "default";
+      const wsId =
+        activePaper?.workspace_id ||
+        localStorage.getItem("researchmind_selected_workspace_id") ||
+        "default";
       const pids = [requestPaperId];
       if (requestPaperBId && requestPaperBId !== requestPaperId) {
         const paperB = papers.find((p) => p.id === requestPaperBId);
@@ -253,22 +286,32 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
         include_experiments: true,
       });
       if (pairGenerationRef.current !== requestGeneration) return;
-      setExportSuccess(`Report ready (${Math.round((rep.file_size_bytes || 0) / 1024)} KB)`);
-      window.open(intelligenceApi.getReportDownloadUrl(rep.report_id), "_blank");
+      setExportSuccess(
+        `Report ready (${Math.round((rep.file_size_bytes || 0) / 1024)} KB)`,
+      );
+      window.open(
+        intelligenceApi.getReportDownloadUrl(rep.report_id),
+        "_blank",
+      );
     } catch (e) {
       if (pairGenerationRef.current !== requestGeneration) return;
       console.error(e);
       setActionError("Could not generate the research report.");
     } finally {
-      if (pairGenerationRef.current === requestGeneration) setExportingReport(false);
+      if (pairGenerationRef.current === requestGeneration)
+        setExportingReport(false);
     }
   };
 
   const selectedPaperA = papers.find((paper) => paper.id === selectedPaperId);
   const comparisonCandidates = papers.filter(
-    (paper) => paper.id !== selectedPaperId && paper.workspace_id === selectedPaperA?.workspace_id,
+    (paper) =>
+      paper.id !== selectedPaperId &&
+      paper.workspace_id === selectedPaperA?.workspace_id,
   );
-  const hasValidComparisonPair = comparisonCandidates.some((paper) => paper.id === selectedPaperBId);
+  const hasValidComparisonPair = comparisonCandidates.some(
+    (paper) => paper.id === selectedPaperBId,
+  );
 
   return (
     <div
@@ -310,7 +353,6 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
             >
               Research Explorer
             </h1>
-            <Badge variant="neutral">Planned · Phase 5</Badge>
           </div>
           <p
             style={{
@@ -334,36 +376,62 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
           <Button
             variant="blue"
             onClick={handleExportDocx}
-            disabled={discoveryLoading || Boolean(discoveryError) || exportingReport || !selectedPaperId}
+            disabled={
+              discoveryLoading ||
+              Boolean(discoveryError) ||
+              exportingReport ||
+              !selectedPaperId
+            }
           >
-            {exportingReport ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+            {exportingReport ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <Download size={16} />
+            )}
             <span>Export Report (.docx)</span>
           </Button>
         </div>
       </div>
 
       {discoveryLoading && (
-        <div role="status" style={{ color: "var(--text-secondary)", fontSize: "13px" }}>
-          <Loader2 size={14} className="animate-spin" /> Discovering papers across workspaces...
+        <div
+          role="status"
+          style={{ color: "var(--text-secondary)", fontSize: "13px" }}
+        >
+          <Loader2 size={14} className="animate-spin" /> Discovering papers
+          across workspaces...
         </div>
       )}
       {!discoveryLoading && !discoveryError && papers.length === 0 && (
-        <div role="status" style={{ color: "var(--text-secondary)", fontSize: "13px" }}>
-          No papers were found. Add or process papers in the Paper Library to enable research actions.
+        <div
+          role="status"
+          style={{ color: "var(--text-secondary)", fontSize: "13px" }}
+        >
+          No papers were found. Add or process papers in the Paper Library to
+          enable research actions.
         </div>
       )}
       {discoveryWarning && (
-        <div role="status" style={{ color: "var(--text-secondary)", fontSize: "13px" }}>
+        <div
+          role="status"
+          style={{ color: "var(--text-secondary)", fontSize: "13px" }}
+        >
           <AlertCircle size={14} /> {discoveryWarning}
         </div>
       )}
       {discoveryError && (
-        <div role="alert" style={{ color: "var(--red-text, #b42318)", fontSize: "13px" }}>
+        <div
+          role="alert"
+          style={{ color: "var(--red-text, #b42318)", fontSize: "13px" }}
+        >
           <AlertCircle size={14} /> {discoveryError}
         </div>
       )}
       {actionError && (
-        <div role="alert" style={{ color: "var(--red-text, #b42318)", fontSize: "13px" }}>
+        <div
+          role="alert"
+          style={{ color: "var(--red-text, #b42318)", fontSize: "13px" }}
+        >
           <AlertCircle size={14} /> {actionError}
         </div>
       )}
@@ -409,7 +477,8 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
           size="sm"
           onClick={() => {
             setActiveTab("summaries");
-            if (!summaryData && selectedPaperId) handleFetchSummaryAndSections();
+            if (!summaryData && selectedPaperId)
+              handleFetchSummaryAndSections();
           }}
         >
           <Sparkles size={14} />
@@ -420,7 +489,8 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
           size="sm"
           onClick={() => {
             setActiveTab("comparison");
-            if (!comparisonData && selectedPaperId && selectedPaperBId) handleFetchComparison();
+            if (!comparisonData && selectedPaperId && selectedPaperBId)
+              handleFetchComparison();
           }}
         >
           <GitCompare size={14} />
@@ -451,7 +521,11 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
           >
             <Card elevation={1}>
               <div
-                style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}
+                style={{
+                  display: "flex",
+                  gap: "12px",
+                  alignItems: "flex-start",
+                }}
               >
                 <div
                   style={{
@@ -487,9 +561,9 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                       lineHeight: 1.5,
                     }}
                   >
-                    Filter across extracted document sections (Abstract, Methods,
-                    Results, Discussion) with token-bounded chunk alignment and
-                    exact PDF coordinates.
+                    Filter across extracted document sections (Abstract,
+                    Methods, Results, Discussion) with token-bounded chunk
+                    alignment and exact PDF coordinates.
                   </p>
                 </div>
               </div>
@@ -497,7 +571,11 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
 
             <Card elevation={1}>
               <div
-                style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}
+                style={{
+                  display: "flex",
+                  gap: "12px",
+                  alignItems: "flex-start",
+                }}
               >
                 <div
                   style={{
@@ -533,9 +611,9 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                       lineHeight: 1.5,
                     }}
                   >
-                    Directly compare study designs, dataset scales, sample sizes,
-                    and empirical claims with explicit comparability warnings and
-                    contrastive matrices.
+                    Directly compare study designs, dataset scales, sample
+                    sizes, and empirical claims with explicit comparability
+                    warnings and contrastive matrices.
                   </p>
                 </div>
               </div>
@@ -543,7 +621,11 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
 
             <Card elevation={1}>
               <div
-                style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}
+                style={{
+                  display: "flex",
+                  gap: "12px",
+                  alignItems: "flex-start",
+                }}
               >
                 <div
                   style={{
@@ -579,9 +661,9 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                       lineHeight: 1.5,
                     }}
                   >
-                    Powered by paired FAISS FlatIP dense embeddings and BM25 sparse
-                    lexical search, published through serialized workspace index
-                    snapshots.
+                    Powered by paired FAISS FlatIP dense embeddings and BM25
+                    sparse lexical search, published through serialized
+                    workspace index snapshots.
                   </p>
                 </div>
               </div>
@@ -606,7 +688,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
             >
               <AlertCircle size={18} color="var(--blue-action)" />
               <h3 style={{ fontSize: "15px", fontWeight: 600, margin: 0 }}>
-                Phase 5 Implementation Status
+                Research tools
               </h3>
             </div>
             <p
@@ -617,9 +699,9 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                 margin: "0 0 16px 0",
               }}
             >
-              The backend embedding pipeline (all-MiniLM-L6-v2, 384 dimensions) and
-              paired index publication (FAISS + BM25) are fully operational. The
-              frontend exploration view is scheduled for implementation once
+              The backend embedding pipeline (all-MiniLM-L6-v2, 384 dimensions)
+              and paired index publication (FAISS + BM25) are fully operational.
+              The frontend exploration view is scheduled for implementation once
               multi-paper citation synthesis contracts are finalized.
             </p>
             <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
@@ -649,9 +731,24 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
         <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
           {/* Controls */}
           <Card elevation={1}>
-            <div style={{ display: "flex", gap: "16px", flexWrap: "wrap", alignItems: "center" }}>
+            <div
+              style={{
+                display: "flex",
+                gap: "16px",
+                flexWrap: "wrap",
+                alignItems: "center",
+              }}
+            >
               <div style={{ flex: 1, minWidth: "220px" }}>
-                <label style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-secondary)", display: "block", marginBottom: "4px" }}>
+                <label
+                  style={{
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    color: "var(--text-secondary)",
+                    display: "block",
+                    marginBottom: "4px",
+                  }}
+                >
                   Selected Paper
                 </label>
                 <select
@@ -664,21 +761,42 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                     color: "var(--text-primary)",
                   }}
                   value={selectedPaperId}
-                  disabled={discoveryLoading || Boolean(discoveryError) || papers.length === 0}
+                  disabled={
+                    discoveryLoading ||
+                    Boolean(discoveryError) ||
+                    papers.length === 0
+                  }
                   onChange={(e) => handlePaperAChange(e.target.value)}
                 >
                   {papers.map((p) => (
-                    <option key={p.id} value={p.id}>{p.title}</option>
+                    <option key={p.id} value={p.id}>
+                      {p.title}
+                    </option>
                   ))}
                 </select>
               </div>
 
               <div>
-                <label style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-secondary)", display: "block", marginBottom: "4px" }}>
+                <label
+                  style={{
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    color: "var(--text-secondary)",
+                    display: "block",
+                    marginBottom: "4px",
+                  }}
+                >
                   Summary Style
                 </label>
                 <div style={{ display: "flex", gap: "6px" }}>
-                  {(["simple", "technical", "methodology", "results"] as SummaryStyle[]).map((st) => (
+                  {(
+                    [
+                      "simple",
+                      "technical",
+                      "methodology",
+                      "results",
+                    ] as SummaryStyle[]
+                  ).map((st) => (
                     <Button
                       key={st}
                       variant={selectedStyle === st ? "blue" : "soft"}
@@ -695,9 +813,18 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                 <Button
                   variant="ink"
                   onClick={handleFetchSummaryAndSections}
-                  disabled={discoveryLoading || Boolean(discoveryError) || loading || !selectedPaperId}
+                  disabled={
+                    discoveryLoading ||
+                    Boolean(discoveryError) ||
+                    loading ||
+                    !selectedPaperId
+                  }
                 >
-                  {loading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                  {loading ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Sparkles size={14} />
+                  )}
                   <span>Generate Summary</span>
                 </Button>
               </div>
@@ -706,20 +833,58 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
 
           {/* Results View */}
           {summaryData && (
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 340px", gap: "20px" }}>
-              <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1fr 340px",
+                gap: "20px",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "16px",
+                }}
+              >
                 <Card elevation={1}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
-                    <h3 style={{ fontSize: "17px", fontWeight: 600, margin: 0 }}>
-                      {summaryData.style.charAt(0).toUpperCase() + summaryData.style.slice(1)} Summary
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      marginBottom: "12px",
+                    }}
+                  >
+                    <h3
+                      style={{ fontSize: "17px", fontWeight: 600, margin: 0 }}
+                    >
+                      {summaryData.style.charAt(0).toUpperCase() +
+                        summaryData.style.slice(1)}{" "}
+                      Summary
                     </h3>
-                    {summaryData.cached && <Badge variant="neutral">Cached</Badge>}
+                    {summaryData.cached && (
+                      <Badge variant="neutral">Cached</Badge>
+                    )}
                   </div>
-                  <p style={{ fontSize: "14px", color: "var(--text-secondary)", lineHeight: 1.6, margin: "0 0 16px 0" }}>
+                  <p
+                    style={{
+                      fontSize: "14px",
+                      color: "var(--text-secondary)",
+                      lineHeight: 1.6,
+                      margin: "0 0 16px 0",
+                    }}
+                  >
                     {summaryData.overview}
                   </p>
 
-                  <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "12px",
+                    }}
+                  >
                     {summaryData.points.map((pt) => (
                       <div
                         key={pt.point_id}
@@ -730,10 +895,24 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                           border: "1px solid var(--hairline)",
                         }}
                       >
-                        <div style={{ fontSize: "14px", fontWeight: 600, color: "var(--text-primary)", marginBottom: "4px" }}>
+                        <div
+                          style={{
+                            fontSize: "14px",
+                            fontWeight: 600,
+                            color: "var(--text-primary)",
+                            marginBottom: "4px",
+                          }}
+                        >
                           {pt.heading}
                         </div>
-                        <p style={{ fontSize: "13px", color: "var(--text-secondary)", margin: "0 0 8px 0", lineHeight: 1.5 }}>
+                        <p
+                          style={{
+                            fontSize: "13px",
+                            color: "var(--text-secondary)",
+                            margin: "0 0 8px 0",
+                            lineHeight: 1.5,
+                          }}
+                        >
                           {pt.content}
                         </p>
                         {pt.citations.map((c) => (
@@ -755,7 +934,9 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                             }}
                           >
                             <span>[{c.citation_id}]</span>
-                            <span>p. {c.page_number} ({c.section_title})</span>
+                            <span>
+                              p. {c.page_number} ({c.section_title})
+                            </span>
                           </button>
                         ))}
                       </div>
@@ -765,22 +946,54 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
               </div>
 
               {/* Section Hierarchy / Citation Inspector */}
-              <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "16px",
+                }}
+              >
                 {activeCitation && (
                   <Card elevation={2}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-                      <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--blue-action)" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: "8px",
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: "12px",
+                          fontWeight: 700,
+                          color: "var(--blue-action)",
+                        }}
+                      >
                         Citation [{activeCitation.citation_id}]
                       </span>
                       <button
                         onClick={() => setActiveCitation(null)}
-                        style={{ border: "none", background: "none", cursor: "pointer", fontSize: "12px", color: "var(--text-secondary)" }}
+                        style={{
+                          border: "none",
+                          background: "none",
+                          cursor: "pointer",
+                          fontSize: "12px",
+                          color: "var(--text-secondary)",
+                        }}
                       >
                         ✕
                       </button>
                     </div>
-                    <div style={{ fontSize: "12px", color: "var(--text-secondary)", marginBottom: "6px" }}>
-                      <strong>Section:</strong> {activeCitation.section_title} | <strong>Page:</strong> {activeCitation.page_number}
+                    <div
+                      style={{
+                        fontSize: "12px",
+                        color: "var(--text-secondary)",
+                        marginBottom: "6px",
+                      }}
+                    >
+                      <strong>Section:</strong> {activeCitation.section_title} |{" "}
+                      <strong>Page:</strong> {activeCitation.page_number}
                     </div>
                     <blockquote
                       style={{
@@ -800,10 +1013,22 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
 
                 {sectionsData && (
                   <Card elevation={1}>
-                    <h4 style={{ fontSize: "14px", fontWeight: 600, margin: "0 0 10px 0" }}>
+                    <h4
+                      style={{
+                        fontSize: "14px",
+                        fontWeight: 600,
+                        margin: "0 0 10px 0",
+                      }}
+                    >
                       Document Sections ({sectionsData.total_sections})
                     </h4>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "8px",
+                      }}
+                    >
                       {sectionsData.sections.map((sec) => (
                         <div
                           key={sec.section_index}
@@ -815,15 +1040,37 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                             fontSize: "12px",
                           }}
                         >
-                          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "2px" }}>
-                            <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              marginBottom: "2px",
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontWeight: 600,
+                                color: "var(--text-primary)",
+                              }}
+                            >
                               {sec.section_title}
                             </span>
-                            <Badge variant={sec.quality_status === "complete" ? "neutral" : "info"}>
+                            <Badge
+                              variant={
+                                sec.quality_status === "complete"
+                                  ? "neutral"
+                                  : "info"
+                              }
+                            >
                               {sec.chunk_count} chunks
                             </Badge>
                           </div>
-                          <div style={{ color: "var(--text-secondary)", fontSize: "11px" }}>
+                          <div
+                            style={{
+                              color: "var(--text-secondary)",
+                              fontSize: "11px",
+                            }}
+                          >
                             Pages {sec.page_start}–{sec.page_end}
                           </div>
                         </div>
@@ -841,9 +1088,24 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
       {activeTab === "comparison" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
           <Card elevation={1}>
-            <div style={{ display: "flex", gap: "16px", flexWrap: "wrap", alignItems: "center" }}>
+            <div
+              style={{
+                display: "flex",
+                gap: "16px",
+                flexWrap: "wrap",
+                alignItems: "center",
+              }}
+            >
               <div style={{ flex: 1, minWidth: "200px" }}>
-                <label style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-secondary)", display: "block", marginBottom: "4px" }}>
+                <label
+                  style={{
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    color: "var(--text-secondary)",
+                    display: "block",
+                    marginBottom: "4px",
+                  }}
+                >
                   Paper A
                 </label>
                 <select
@@ -856,17 +1118,31 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                     color: "var(--text-primary)",
                   }}
                   value={selectedPaperId}
-                  disabled={discoveryLoading || Boolean(discoveryError) || papers.length === 0}
+                  disabled={
+                    discoveryLoading ||
+                    Boolean(discoveryError) ||
+                    papers.length === 0
+                  }
                   onChange={(e) => handlePaperAChange(e.target.value)}
                 >
                   {papers.map((p) => (
-                    <option key={p.id} value={p.id}>{p.title}</option>
+                    <option key={p.id} value={p.id}>
+                      {p.title}
+                    </option>
                   ))}
                 </select>
               </div>
 
               <div style={{ flex: 1, minWidth: "200px" }}>
-                <label style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-secondary)", display: "block", marginBottom: "4px" }}>
+                <label
+                  style={{
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    color: "var(--text-secondary)",
+                    display: "block",
+                    marginBottom: "4px",
+                  }}
+                >
                   Paper B
                 </label>
                 <select
@@ -879,16 +1155,30 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                     color: "var(--text-primary)",
                   }}
                   value={selectedPaperBId}
-                  disabled={discoveryLoading || Boolean(discoveryError) || comparisonCandidates.length === 0}
+                  disabled={
+                    discoveryLoading ||
+                    Boolean(discoveryError) ||
+                    comparisonCandidates.length === 0
+                  }
                   onChange={(e) => handlePaperBChange(e.target.value)}
                 >
-                  <option value="">Select a paper from the same workspace</option>
+                  <option value="">
+                    Select a paper from the same workspace
+                  </option>
                   {comparisonCandidates.map((p) => (
-                    <option key={p.id} value={p.id}>{p.title}</option>
+                    <option key={p.id} value={p.id}>
+                      {p.title}
+                    </option>
                   ))}
                 </select>
                 {comparisonCandidates.length === 0 && (
-                  <p style={{ fontSize: "11px", color: "var(--text-secondary)", margin: "4px 0 0 0" }}>
+                  <p
+                    style={{
+                      fontSize: "11px",
+                      color: "var(--text-secondary)",
+                      margin: "4px 0 0 0",
+                    }}
+                  >
                     No second paper is available in Paper A&apos;s workspace.
                   </p>
                 )}
@@ -906,7 +1196,11 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                     !hasValidComparisonPair
                   }
                 >
-                  {loading ? <Loader2 size={14} className="animate-spin" /> : <GitCompare size={14} />}
+                  {loading ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <GitCompare size={14} />
+                  )}
                   <span>Generate Comparison</span>
                 </Button>
               </div>
@@ -916,52 +1210,131 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
           {comparisonData && (
             <Card elevation={1}>
               <div style={{ marginBottom: "16px" }}>
-                <h3 style={{ fontSize: "16px", fontWeight: 600, margin: "0 0 6px 0" }}>
+                <h3
+                  style={{
+                    fontSize: "16px",
+                    fontWeight: 600,
+                    margin: "0 0 6px 0",
+                  }}
+                >
                   Cross-Paper Synthesis
                 </h3>
-                <p style={{ fontSize: "13px", color: "var(--text-secondary)", margin: "0 0 10px 0" }}>
+                <p
+                  style={{
+                    fontSize: "13px",
+                    color: "var(--text-secondary)",
+                    margin: "0 0 10px 0",
+                  }}
+                >
                   {comparisonData.overall_synthesis}
                 </p>
-                <Badge variant="neutral">{comparisonData.comparability_summary}</Badge>
+                <Badge variant="neutral">
+                  {comparisonData.comparability_summary}
+                </Badge>
               </div>
 
               <div style={{ overflowX: "auto" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+                <table
+                  style={{
+                    width: "100%",
+                    borderCollapse: "collapse",
+                    fontSize: "13px",
+                  }}
+                >
                   <thead>
-                    <tr style={{ background: "var(--surface-sunken)", borderBottom: "1px solid var(--hairline)", textAlign: "left" }}>
-                      <th style={{ padding: "10px", width: "20%" }}>Dimension</th>
+                    <tr
+                      style={{
+                        background: "var(--surface-sunken)",
+                        borderBottom: "1px solid var(--hairline)",
+                        textAlign: "left",
+                      }}
+                    >
+                      <th style={{ padding: "10px", width: "20%" }}>
+                        Dimension
+                      </th>
                       <th style={{ padding: "10px", width: "30%" }}>Paper A</th>
                       <th style={{ padding: "10px", width: "30%" }}>Paper B</th>
-                      <th style={{ padding: "10px", width: "20%" }}>Comparability</th>
+                      <th style={{ padding: "10px", width: "20%" }}>
+                        Comparability
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
                     {comparisonData.dimensions.map((dim) => (
-                      <tr key={dim.dimension_id} style={{ borderBottom: "1px solid var(--hairline)" }}>
-                        <td style={{ padding: "10px", fontWeight: 600, verticalAlign: "top" }}>
+                      <tr
+                        key={dim.dimension_id}
+                        style={{ borderBottom: "1px solid var(--hairline)" }}
+                      >
+                        <td
+                          style={{
+                            padding: "10px",
+                            fontWeight: 600,
+                            verticalAlign: "top",
+                          }}
+                        >
                           {dim.dimension_name}
                         </td>
-                        <td style={{ padding: "10px", verticalAlign: "top", color: "var(--text-secondary)" }}>
-                          <p style={{ margin: "0 0 4px 0" }}>{dim.paper_a_claim}</p>
+                        <td
+                          style={{
+                            padding: "10px",
+                            verticalAlign: "top",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          <p style={{ margin: "0 0 4px 0" }}>
+                            {dim.paper_a_claim}
+                          </p>
                           {dim.paper_a_citations.map((c) => (
-                            <span key={c.citation_id} style={{ fontSize: "11px", color: "var(--blue-action)" }}>
+                            <span
+                              key={c.citation_id}
+                              style={{
+                                fontSize: "11px",
+                                color: "var(--blue-action)",
+                              }}
+                            >
                               [p. {c.page_number}]
                             </span>
                           ))}
                         </td>
-                        <td style={{ padding: "10px", verticalAlign: "top", color: "var(--text-secondary)" }}>
-                          <p style={{ margin: "0 0 4px 0" }}>{dim.paper_b_claim}</p>
+                        <td
+                          style={{
+                            padding: "10px",
+                            verticalAlign: "top",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          <p style={{ margin: "0 0 4px 0" }}>
+                            {dim.paper_b_claim}
+                          </p>
                           {dim.paper_b_citations.map((c) => (
-                            <span key={c.citation_id} style={{ fontSize: "11px", color: "var(--blue-action)" }}>
+                            <span
+                              key={c.citation_id}
+                              style={{
+                                fontSize: "11px",
+                                color: "var(--blue-action)",
+                              }}
+                            >
                               [p. {c.page_number}]
                             </span>
                           ))}
                         </td>
                         <td style={{ padding: "10px", verticalAlign: "top" }}>
-                          <Badge variant={dim.comparable_status === "comparable" ? "neutral" : "info"}>
+                          <Badge
+                            variant={
+                              dim.comparable_status === "comparable"
+                                ? "neutral"
+                                : "info"
+                            }
+                          >
                             {dim.comparable_status.replace("_", " ")}
                           </Badge>
-                          <p style={{ fontSize: "11px", color: "var(--text-secondary)", margin: "4px 0 0 0" }}>
+                          <p
+                            style={{
+                              fontSize: "11px",
+                              color: "var(--text-secondary)",
+                              margin: "4px 0 0 0",
+                            }}
+                          >
                             {dim.synthesis_notes}
                           </p>
                         </td>
@@ -979,9 +1352,24 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
       {activeTab === "experiments" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
           <Card elevation={1}>
-            <div style={{ display: "flex", gap: "16px", flexWrap: "wrap", alignItems: "center" }}>
+            <div
+              style={{
+                display: "flex",
+                gap: "16px",
+                flexWrap: "wrap",
+                alignItems: "center",
+              }}
+            >
               <div style={{ flex: 1, minWidth: "220px" }}>
-                <label style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-secondary)", display: "block", marginBottom: "4px" }}>
+                <label
+                  style={{
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    color: "var(--text-secondary)",
+                    display: "block",
+                    marginBottom: "4px",
+                  }}
+                >
                   Selected Paper
                 </label>
                 <select
@@ -994,11 +1382,17 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                     color: "var(--text-primary)",
                   }}
                   value={selectedPaperId}
-                  disabled={discoveryLoading || Boolean(discoveryError) || papers.length === 0}
+                  disabled={
+                    discoveryLoading ||
+                    Boolean(discoveryError) ||
+                    papers.length === 0
+                  }
                   onChange={(e) => handlePaperAChange(e.target.value)}
                 >
                   {papers.map((p) => (
-                    <option key={p.id} value={p.id}>{p.title}</option>
+                    <option key={p.id} value={p.id}>
+                      {p.title}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -1007,9 +1401,18 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                 <Button
                   variant="ink"
                   onClick={handleFetchExperiments}
-                  disabled={discoveryLoading || Boolean(discoveryError) || loading || !selectedPaperId}
+                  disabled={
+                    discoveryLoading ||
+                    Boolean(discoveryError) ||
+                    loading ||
+                    !selectedPaperId
+                  }
                 >
-                  {loading ? <Loader2 size={14} className="animate-spin" /> : <Beaker size={14} />}
+                  {loading ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Beaker size={14} />
+                  )}
                   <span>Extract Experiments</span>
                 </Button>
               </div>
@@ -1017,40 +1420,105 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
           </Card>
 
           {experimentsData && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div
+              style={{ display: "flex", flexDirection: "column", gap: "16px" }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
                 <h3 style={{ fontSize: "16px", fontWeight: 600, margin: 0 }}>
                   Experimental Protocols & Measured Results
                 </h3>
-                <Badge variant={experimentsData.status === "experiments_extracted" ? "neutral" : "info"}>
+                <Badge
+                  variant={
+                    experimentsData.status === "experiments_extracted"
+                      ? "neutral"
+                      : "info"
+                  }
+                >
                   {experimentsData.status.replace("_", " ")}
                 </Badge>
               </div>
 
               {experimentsData.experiments.length === 0 ? (
-                <div style={{ padding: "24px", textAlign: "center", color: "var(--text-secondary)", background: "var(--surface-sunken)", borderRadius: "var(--r-lg)" }}>
-                  No quantitative experimental configurations detected in the parsed document.
+                <div
+                  style={{
+                    padding: "24px",
+                    textAlign: "center",
+                    color: "var(--text-secondary)",
+                    background: "var(--surface-sunken)",
+                    borderRadius: "var(--r-lg)",
+                  }}
+                >
+                  No quantitative experimental configurations detected in the
+                  parsed document.
                 </div>
               ) : (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "16px" }}>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+                    gap: "16px",
+                  }}
+                >
                   {experimentsData.experiments.map((exp) => (
                     <Card key={exp.experiment_id} elevation={1}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px" }}>
-                        <span style={{ fontSize: "13px", fontWeight: 700, color: "var(--text-primary)" }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "flex-start",
+                          marginBottom: "8px",
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: "13px",
+                            fontWeight: 700,
+                            color: "var(--text-primary)",
+                          }}
+                        >
                           {exp.task}
                         </span>
                         <Badge variant="info">{exp.method}</Badge>
                       </div>
 
-                      <div style={{ fontSize: "12px", color: "var(--text-secondary)", marginBottom: "8px" }}>
-                        <strong>Conditions:</strong> {Object.entries(exp.conditions).map(([k, v]) => `${k}: ${v}`).join(", ")}
+                      <div
+                        style={{
+                          fontSize: "12px",
+                          color: "var(--text-secondary)",
+                          marginBottom: "8px",
+                        }}
+                      >
+                        <strong>Conditions:</strong>{" "}
+                        {Object.entries(exp.conditions)
+                          .map(([k, v]) => `${k}: ${v}`)
+                          .join(", ")}
                       </div>
 
                       <div style={{ marginBottom: "12px" }}>
-                        <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-primary)", display: "block", marginBottom: "4px" }}>
+                        <span
+                          style={{
+                            fontSize: "12px",
+                            fontWeight: 600,
+                            color: "var(--text-primary)",
+                            display: "block",
+                            marginBottom: "4px",
+                          }}
+                        >
                           Extracted Metrics:
                         </span>
-                        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            gap: "6px",
+                            flexWrap: "wrap",
+                          }}
+                        >
                           {exp.metrics.map((m, i) => (
                             <span
                               key={i}
@@ -1062,15 +1530,25 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                                 fontSize: "11px",
                               }}
                             >
-                              <strong>{m.metric_name}:</strong> {m.value} {m.unit || ""}
+                              <strong>{m.metric_name}:</strong> {m.value}{" "}
+                              {m.unit || ""}
                             </span>
                           ))}
                         </div>
                       </div>
 
                       {exp.provenance && (
-                        <div style={{ fontSize: "11px", color: "var(--text-secondary)", borderTop: "1px solid var(--hairline)", paddingTop: "8px" }}>
-                          Provenance: <strong>{exp.provenance.section_title}</strong> (p. {exp.provenance.page_number})
+                        <div
+                          style={{
+                            fontSize: "11px",
+                            color: "var(--text-secondary)",
+                            borderTop: "1px solid var(--hairline)",
+                            paddingTop: "8px",
+                          }}
+                        >
+                          Provenance:{" "}
+                          <strong>{exp.provenance.section_title}</strong> (p.{" "}
+                          {exp.provenance.page_number})
                         </div>
                       )}
                     </Card>

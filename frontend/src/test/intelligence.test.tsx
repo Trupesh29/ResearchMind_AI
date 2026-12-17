@@ -68,7 +68,11 @@ const mockSections = {
 
 const mockModelLabReports = {
   readiness: {
-    splits: { train: { count: 8243 }, dev: { count: 916 }, test: { count: 1861 } },
+    splits: {
+      train: { count: 8243 },
+      dev: { count: 916 },
+      test: { count: 1861 },
+    },
   },
   baselines: {
     majority_baseline: { metrics: { accuracy: 0.5873 } },
@@ -87,9 +91,24 @@ const mockModelLabReports = {
       [27, 8, 224],
     ],
     per_class: {
-      background: { precision: 0.8782, recall: 0.8024, f1_score: 0.8386, support: 997 },
-      method: { precision: 0.8319, recall: 0.8182, f1_score: 0.825, support: 605 },
-      result: { precision: 0.631, recall: 0.8649, f1_score: 0.7296, support: 259 },
+      background: {
+        precision: 0.8782,
+        recall: 0.8024,
+        f1_score: 0.8386,
+        support: 997,
+      },
+      method: {
+        precision: 0.8319,
+        recall: 0.8182,
+        f1_score: 0.825,
+        support: 605,
+      },
+      result: {
+        precision: 0.631,
+        recall: 0.8649,
+        f1_score: 0.7296,
+        support: 259,
+      },
     },
   },
 };
@@ -105,29 +124,45 @@ describe("Week 5 Research Intelligence UI Suite", () => {
       next_cursor: null,
       total_count: 1,
     });
-    vi.spyOn(client.intelligenceApi, "getSummary").mockResolvedValue(mockSummary);
-    vi.spyOn(client.intelligenceApi, "getSections").mockResolvedValue(mockSections);
-    vi.spyOn(client.intelligenceApi, "getModelLabReports").mockResolvedValue(mockModelLabReports);
+    vi.spyOn(client.intelligenceApi, "getSummary").mockResolvedValue(
+      mockSummary,
+    );
+    vi.spyOn(client.intelligenceApi, "getSections").mockResolvedValue(
+      mockSections,
+    );
+    vi.spyOn(client.intelligenceApi, "getModelLabReports").mockResolvedValue(
+      mockModelLabReports,
+    );
   });
 
   it("renders ResearchExplorerPage and switches to multi-style summaries tab", async () => {
     render(<ResearchExplorerPage onNavigate={vi.fn()} />);
 
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Research Explorer/i);
-    expect(screen.getByText(/Planned · Phase 5/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      /Research Explorer/i,
+    );
+    expect(screen.queryByText(/Planned.*Phase/i)).not.toBeInTheDocument();
 
-    const summariesBtn = screen.getByRole("button", { name: /Multi-Style Summaries/i });
+    const summariesBtn = screen.getByRole("button", {
+      name: /Multi-Style Summaries/i,
+    });
     fireEvent.click(summariesBtn);
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Generate Summary/i })).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /Generate Summary/i }),
+      ).toBeInTheDocument();
     });
 
-    const generateBtn = screen.getByRole("button", { name: /Generate Summary/i });
+    const generateBtn = screen.getByRole("button", {
+      name: /Generate Summary/i,
+    });
     fireEvent.click(generateBtn);
 
     await waitFor(() => {
-      expect(screen.getByText(/High-level executive overview/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/High-level executive overview/i),
+      ).toBeInTheDocument();
       expect(screen.getByText(/Key Finding 1/i)).toBeInTheDocument();
       expect(screen.getByText(/Document Sections \(1\)/i)).toBeInTheDocument();
     });
@@ -136,13 +171,17 @@ describe("Week 5 Research Intelligence UI Suite", () => {
   it("renders ModelLabPage with live held-out test evaluation metrics and confusion matrix", async () => {
     render(<ModelLabPage onNavigate={vi.fn()} />);
 
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Model Lab/i);
-    expect(screen.getByText(/Planned · Phase 6/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      /Model Lab/i,
+    );
+    expect(screen.queryByText(/Planned.*Phase/i)).not.toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getByText("81.62%")).toBeInTheDocument();
       expect(screen.getByText("0.7977")).toBeInTheDocument();
-      expect(screen.getByText(/Test Split Confusion Matrix/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/Test Split Confusion Matrix/i),
+      ).toBeInTheDocument();
       expect(screen.getByText(/Step 15 Resumed/i)).toBeInTheDocument();
     });
   });

@@ -21,6 +21,8 @@ import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { PdfViewerModal } from "../components/library/PdfViewerModal";
 
+const PAPER_SELECTION_KEY = "researchmind_quality_paper:";
+
 const STORAGE_KEY_SELECTED_WS = "researchmind_selected_workspace_id";
 
 const PIPELINE_STAGES = [
@@ -136,6 +138,7 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
 
   // Handle workspace change with full state fencing & cancellation
   const handleSelectWorkspace = useCallback((newWs: string) => {
+    if (newWs === selectedWorkspaceIdRef.current) return;
     selectedWorkspaceIdRef.current = newWs;
 
     // Invalidate and cancel previous paper list requests
@@ -253,13 +256,20 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
 
       // Check URL search params for deep-linked paper
       const params = new URLSearchParams(window.location.search);
-      const urlPaperId = params.get("paper");
+      const explicitUrlPaper = params.get("paper");
+      const urlPaperId =
+        explicitUrlPaper ?? sessionStorage.getItem(PAPER_SELECTION_KEY + wsId);
 
       if (urlPaperId) {
         const found = res.items.find((p) => p.id === urlPaperId);
         if (found) {
           setSelectedPaperId(found.id);
           setPaperNotFound(null);
+          if (!explicitUrlPaper) {
+            const nextUrl = new URL(window.location.href);
+            nextUrl.searchParams.set("paper", found.id);
+            window.history.replaceState(null, "", nextUrl.toString());
+          }
         } else {
           setSelectedPaperId("");
           setPaperNotFound(urlPaperId);
@@ -358,6 +368,12 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
     loadMoreActionTokenRef.current += 1;
     setIsReprocessing(false);
     setIsLoadingMoreChunks(false);
+    if (paperId)
+      sessionStorage.setItem(
+        PAPER_SELECTION_KEY + selectedWorkspaceId,
+        paperId,
+      );
+    else sessionStorage.removeItem(PAPER_SELECTION_KEY + selectedWorkspaceId);
     setSelectedPaperId(paperId);
     setPaperNotFound(null);
     setReprocessMsg(null);
@@ -411,6 +427,21 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
 
         setInspectionError(null);
         setStatusData(statusRes);
+        const paperStatus = statusRes.status;
+        if (
+          paperStatus === "uploaded" ||
+          paperStatus === "processing" ||
+          paperStatus === "ready" ||
+          paperStatus === "failed"
+        ) {
+          setPapers((items) =>
+            items.map((paper) =>
+              paper.id === selectedPaperId
+                ? { ...paper, status: paperStatus }
+                : paper,
+            ),
+          );
+        }
         setChunks(chunksRes.items);
         setTotalChunks(chunksRes.total);
         setNextChunkCursor(chunksRes.next_cursor || null);
@@ -596,7 +627,6 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
             >
               Quality Center
             </h1>
-            <Badge variant="success">Active · Phase 2</Badge>
           </div>
           <p
             style={{

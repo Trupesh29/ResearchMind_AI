@@ -282,8 +282,14 @@ export const assistantApi = {
 
 export const intelligenceApi = {
   getSections: (paperId: string, signal?: AbortSignal) =>
-    request<PaperSectionsResponse>(`/explorer/papers/${paperId}/sections`, { signal }),
-  getSummary: (paperId: string, style: SummaryStyle = "simple", signal?: AbortSignal) =>
+    request<PaperSectionsResponse>(`/explorer/papers/${paperId}/sections`, {
+      signal,
+    }),
+  getSummary: (
+    paperId: string,
+    style: SummaryStyle = "simple",
+    signal?: AbortSignal,
+  ) =>
     request<PaperSummaryResponse>("/explorer/summaries", {
       method: "POST",
       body: JSON.stringify({ paper_id: paperId, style }),
@@ -328,7 +334,8 @@ export const intelligenceApi = {
     }),
   getReportStatus: (reportId: string, signal?: AbortSignal) =>
     request<ReportStatusResponse>(`/reports/${reportId}`, { signal }),
-  getReportDownloadUrl: (reportId: string) => `${API_BASE}/reports/${reportId}/download`,
+  getReportDownloadUrl: (reportId: string) =>
+    `${API_BASE}/reports/${reportId}/download`,
   getModelLabReports: (signal?: AbortSignal) =>
     request<ModelLabReportsResponse>("/model-lab/reports", { signal }),
 };

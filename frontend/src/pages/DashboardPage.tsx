@@ -220,7 +220,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               marginTop: "4px",
             }}
           >
-            FAISS indexing in Phase 3
+            Indexed in FAISS & BM25
           </div>
         </Card>
 

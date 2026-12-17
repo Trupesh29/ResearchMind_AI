@@ -53,9 +53,7 @@ describe("Frontend API Loading, Status, and Error Handling", () => {
 
     await waitFor(() => {
       expect(screen.getByText(/System Operational/i)).toBeInTheDocument();
-      expect(
-        screen.getByText(/Local Researcher Workspace/i),
-      ).toBeInTheDocument();
+      expect(screen.getByText(/^Research workspace$/i)).toBeInTheDocument();
       expect(
         screen.getByText(/Operational & Schema Verified/i),
       ).toBeInTheDocument();

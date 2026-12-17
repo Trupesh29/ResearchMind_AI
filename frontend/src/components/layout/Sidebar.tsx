@@ -7,7 +7,6 @@ import {
   Bot,
   Cpu,
   Layers,
-  Sparkles,
   Home,
 } from "lucide-react";
 import { Badge } from "../ui/Badge";
@@ -50,40 +49,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: "Paper Library",
       path: "/library",
       icon: <BookOpen size={18} strokeWidth={2} />,
-      badge: "Active",
-      badgeVariant: "success",
     },
     {
       id: "quality",
       label: "Quality Center",
       path: "/quality",
       icon: <CheckCircle2 size={18} strokeWidth={2} />,
-      badge: "Active · Phase 2",
-      badgeVariant: "success",
     },
     {
       id: "explorer",
       label: "Research Explorer",
       path: "/explorer",
       icon: <Compass size={18} strokeWidth={2} />,
-      badge: "Planned · Phase 5",
-      badgeVariant: "neutral",
     },
     {
       id: "assistant",
       label: "Assistant",
       path: "/assistant",
       icon: <Bot size={18} strokeWidth={2} />,
-      badge: "Planned · Phase 4",
-      badgeVariant: "neutral",
     },
     {
       id: "model-lab",
       label: "Model Lab",
       path: "/model-lab",
       icon: <Cpu size={18} strokeWidth={2} />,
-      badge: "Planned · Phase 6",
-      badgeVariant: "neutral",
     },
   ];
 
@@ -194,7 +183,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 borderRadius: "var(--r-md)",
                 border: "none",
                 background: isActive ? "var(--surface-soft)" : "transparent",
-                boxShadow: isActive ? "var(--raise-1)" : "none",
+                boxShadow: "none",
                 color: isActive
                   ? "var(--blue-action)"
                   : "var(--text-secondary)",
@@ -229,44 +218,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           );
         })}
       </nav>
-
-      {/* Footer Info Pill */}
-      <div
-        style={{
-          marginTop: "auto",
-          padding: "14px",
-          borderRadius: "var(--r-lg)",
-          background: "var(--surface-sunken)",
-          boxShadow: "var(--inset-1)",
-          display: "flex",
-          flexDirection: "column",
-          gap: "6px",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "6px",
-            fontSize: "12px",
-            fontWeight: 600,
-            color: "var(--text-primary)",
-          }}
-        >
-          <Sparkles size={14} color="var(--blue)" />
-          <span>Local Mode Active</span>
-        </div>
-        <p
-          style={{
-            fontSize: "11px",
-            color: "var(--text-secondary)",
-            margin: 0,
-            lineHeight: 1.4,
-          }}
-        >
-          Single-user local demonstration with SQLite & MiniLM embedding.
-        </p>
-      </div>
     </aside>
   );
 };

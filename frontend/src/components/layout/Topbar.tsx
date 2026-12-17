@@ -59,7 +59,7 @@ export const Topbar: React.FC<TopbarProps> = ({
           style={{
             background: "var(--surface-soft)",
             border: "none",
-            boxShadow: "var(--raise-1)",
+            boxShadow: "none",
             padding: "8px",
             borderRadius: "var(--r-md)",
             cursor: "pointer",
@@ -79,7 +79,7 @@ export const Topbar: React.FC<TopbarProps> = ({
             padding: "6px 14px",
             borderRadius: "var(--r-pill)",
             background: "var(--surface-soft)",
-            boxShadow: "var(--raise-1)",
+            boxShadow: "none",
             border: "1px solid rgba(255, 255, 255, 0.7)",
             fontSize: "13px",
             fontWeight: 600,
@@ -101,7 +101,7 @@ export const Topbar: React.FC<TopbarProps> = ({
             }}
           >
             {configData?.default_user?.display_name
-              ? `${configData.default_user.display_name} Workspace (Local)`
+              ? "Research workspace"
               : "Local Workspace (Pending Setup)"}
           </span>
         </div>
@@ -146,14 +146,14 @@ export const Topbar: React.FC<TopbarProps> = ({
           status={readyStatus}
           label={
             readyStatus === "online"
-              ? "Backend Connected"
+              ? "Connected"
               : readyStatus === "loading"
                 ? "Connecting..."
                 : "Backend Offline"
           }
           sublabel={
             readyData?.checks.database?.status === "healthy"
-              ? "SQLite Ready"
+              ? undefined
               : undefined
           }
         />
@@ -167,7 +167,7 @@ export const Topbar: React.FC<TopbarProps> = ({
             padding: "6px 12px",
             borderRadius: "var(--r-pill)",
             background: "var(--surface-soft)",
-            boxShadow: "var(--raise-1)",
+            boxShadow: "none",
             fontSize: "13px",
             fontWeight: 500,
             color: "var(--text-primary)",

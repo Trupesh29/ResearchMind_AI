@@ -40,6 +40,7 @@ describe("Role-Specific Route and Page Separation Suite", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
+    sessionStorage.clear();
     window.history.pushState({}, "", "/");
 
     vi.spyOn(client.api, "getReady").mockResolvedValue({
@@ -232,6 +233,26 @@ describe("Role-Specific Route and Page Separation Suite", () => {
     });
   });
 
+  it("restores the inspected paper after leaving Quality Center", async () => {
+    window.history.pushState({}, "", "/quality");
+    render(<App />);
+    const paperSelect = await screen.findByLabelText("Select Research Paper");
+    await waitFor(() =>
+      expect(
+        paperSelect.querySelector('option[value="paper-test-1"]'),
+      ).not.toBeNull(),
+    );
+    fireEvent.change(paperSelect, { target: { value: "paper-test-1" } });
+    fireEvent.click(screen.getByRole("button", { name: /Research Explorer/i }));
+    await waitFor(() => expect(window.location.pathname).toBe("/explorer"));
+    fireEvent.click(screen.getByRole("button", { name: /Quality Center/i }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Select Research Paper")).toHaveValue(
+        "paper-test-1",
+      ),
+    );
+  });
+
   it("renders QualityCenterPage on /quality with 6-stage pipeline, paper selector, and no upload dropzone", async () => {
     window.history.pushState({}, "", "/quality");
     render(<App />);
@@ -298,7 +319,7 @@ describe("Role-Specific Route and Page Separation Suite", () => {
     });
   });
 
-  it("renders ResearchExplorerPage on /explorer with Planned Phase 5 badge and capabilities", async () => {
+  it("renders ResearchExplorerPage on /explorer with available capabilities", async () => {
     window.history.pushState({}, "", "/explorer");
     render(<App />);
 
@@ -307,14 +328,14 @@ describe("Role-Specific Route and Page Separation Suite", () => {
         /Research Explorer/i,
       );
       expect(
-        screen.getAllByText(/Planned · Phase 5/i).length,
-      ).toBeGreaterThanOrEqual(1);
+        screen.queryByText(/Planned.*Phase|Active.*Phase/i),
+      ).not.toBeInTheDocument();
       expect(screen.getByText(/Two-Paper Comparison/i)).toBeInTheDocument();
       expect(screen.getByText(/Hybrid Index Retrieval/i)).toBeInTheDocument();
     });
   });
 
-  it("renders ResearchAssistantPage on /assistant with Planned Phase 4 badge and capabilities", async () => {
+  it("renders ResearchAssistantPage on /assistant with available capabilities", async () => {
     window.history.pushState({}, "", "/assistant");
     render(<App />);
 
@@ -323,14 +344,14 @@ describe("Role-Specific Route and Page Separation Suite", () => {
         /Research Assistant/i,
       );
       expect(
-        screen.getAllByText(/Planned · Phase 4/i).length,
-      ).toBeGreaterThanOrEqual(1);
+        screen.queryByText(/Planned.*Phase|Active.*Phase/i),
+      ).not.toBeInTheDocument();
       expect(screen.getByText(/Conversational Grounding/i)).toBeInTheDocument();
       expect(screen.getByText(/Explicit Abstention/i)).toBeInTheDocument();
     });
   });
 
-  it("renders ModelLabPage on /model-lab with Planned Phase 6 badge and CLI reproducibility", async () => {
+  it("renders ModelLabPage on /model-lab with CLI reproducibility", async () => {
     window.history.pushState({}, "", "/model-lab");
     render(<App />);
 
@@ -339,8 +360,8 @@ describe("Role-Specific Route and Page Separation Suite", () => {
         /Model Lab/i,
       );
       expect(
-        screen.getAllByText(/Planned · Phase 6/i).length,
-      ).toBeGreaterThanOrEqual(1);
+        screen.queryByText(/Planned.*Phase|Active.*Phase/i),
+      ).not.toBeInTheDocument();
       expect(screen.getByText(/SciCite Intent Taxonomy/i)).toBeInTheDocument();
       expect(
         screen.getByText(/CLI-Driven Training & Reproducibility/i),
@@ -348,23 +369,14 @@ describe("Role-Specific Route and Page Separation Suite", () => {
     });
   });
 
-  it("displays truthful sidebar badges and highlights single active item", async () => {
+  it("omits development badges and highlights a single active item", async () => {
     window.history.pushState({}, "", "/quality?paper=paper-test-1");
     render(<App />);
 
     // Verify badges in sidebar
     expect(
-      screen.getAllByText(/Active · Phase 2/i).length,
-    ).toBeGreaterThanOrEqual(1);
-    expect(
-      screen.getAllByText(/Planned · Phase 4/i).length,
-    ).toBeGreaterThanOrEqual(1);
-    expect(
-      screen.getAllByText(/Planned · Phase 5/i).length,
-    ).toBeGreaterThanOrEqual(1);
-    expect(
-      screen.getAllByText(/Planned · Phase 6/i).length,
-    ).toBeGreaterThanOrEqual(1);
+      screen.queryByText(/Planned.*Phase|Active.*Phase/i),
+    ).not.toBeInTheDocument();
 
     // Verify Quality Center is the single active nav button
     const qualityNavBtns = screen.getAllByRole("button", {

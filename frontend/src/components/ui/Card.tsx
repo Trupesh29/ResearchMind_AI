@@ -7,7 +7,7 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 
 export const Card: React.FC<CardProps> = ({
   children,
-  variant = "raised",
+  variant = "flat",
   elevation = 1,
   style,
   className = "",
@@ -43,7 +43,7 @@ export const Card: React.FC<CardProps> = ({
   return (
     <div
       style={{
-        borderRadius: "var(--r-xl)",
+        borderRadius: "var(--r-md)",
         padding: "24px",
         transition:
           "transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out)",
