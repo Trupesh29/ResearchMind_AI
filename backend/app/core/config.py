@@ -47,15 +47,35 @@ class Settings(BaseSettings):
     GENERATOR_PROVIDER: str = Field(default="mock")
     GENERATOR_MODEL: str = Field(default="gpt-4o-mini")
     GENERATOR_API_KEY: str = Field(default="")
-    GENERATOR_TIMEOUT_SECONDS: int = Field(default=30)
-    GENERATOR_MAX_RETRIES: int = Field(default=2)
-    GENERATOR_BUDGET_USD: float = Field(default=5.00)
+    GENERATOR_BASE_URL: str = Field(default="")
+    GENERATOR_TIMEOUT_SECONDS: int = Field(default=30, ge=1)
+    GENERATOR_MAX_RETRIES: int = Field(default=2, ge=0, le=5)
+    # Advisory setting only; runtime spend metering/cap enforcement is not implemented.
+    GENERATOR_BUDGET_USD: float = Field(default=5.00, ge=0.0)
+
+    # Semantic Claim Verification (NLI Cross-Encoder)
+    NLI_VERIFIER_ENABLED: bool = Field(default=True)
+    NLI_MODEL_NAME: str = Field(default="cross-encoder/nli-deberta-v3-xsmall")
+    NLI_MODEL_REVISION: str = Field(default="a150876415327c80daeff35ca6f68f5ed8cf5c24")
+    NLI_ENTAILMENT_THRESHOLD: float = Field(default=0.55)
+    NLI_CONTRADICTION_THRESHOLD: float = Field(default=0.55)
 
     model_config = SettingsConfigDict(
         env_file=str(Path(__file__).resolve().parent.parent.parent.parent / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @field_validator("GENERATOR_PROVIDER", mode="before")
+    @classmethod
+    def validate_generator_provider(cls, v: str) -> str:
+        normalized = str(v or "mock").strip().lower()
+        supported = ("mock", "openai", "openai_compatible", "anthropic")
+        if normalized not in supported:
+            raise ValueError(
+                f"Unsupported GENERATOR_PROVIDER '{v}'. Supported providers: {', '.join(supported)}."
+            )
+        return normalized
 
     @field_validator("ALLOWED_ORIGINS", mode="before")
     @classmethod

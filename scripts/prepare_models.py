@@ -26,10 +26,11 @@ apply_cpu_thread_limits()
 from backend.app.core.config import settings
 from backend.app.services import chunking_service as cs
 from backend.app.services import embedding_service as es
+from backend.app.services import nli_verifier
 
 
-def prepare_or_verify(*, verify_only: bool) -> int:
-    """Prepare or verify pinned tokenizer and embedding model assets."""
+def prepare_or_verify(*, verify_only: bool, include_nli: bool = True) -> int:
+    """Prepare or verify pinned tokenizer, embedding, and NLI verifier model assets."""
     model_name = settings.EMBEDDING_MODEL_NAME
     revision = settings.EMBEDDING_MODEL_REVISION
 
@@ -68,7 +69,29 @@ def prepare_or_verify(*, verify_only: bool) -> int:
             cs.get_tokenizer()
             es.get_embedding_model()
 
-        print(f"OK: Pinned model assets verified locally: {model_name} @ {revision}")
+        print(f"OK: Pinned embedding assets verified locally: {model_name} @ {revision}")
+
+        if include_nli and getattr(settings, "NLI_VERIFIER_ENABLED", True):
+            os.environ["MODEL_ASSET_MODE"] = "offline" if verify_only else "online"
+            nli_verifier.reset_nli_cache()
+            if not nli_verifier.is_nli_verifier_available(settings):
+                raise RuntimeError(
+                    f"Actionable Error: Could not load NLI verifier '{settings.NLI_MODEL_NAME}' "
+                    f"at pinned revision '{settings.NLI_MODEL_REVISION}'. "
+                    "Run '.venv\\Scripts\\python.exe -m scripts.prepare_models' with network access "
+                    "(or pass --skip-nli if you intend to run with deterministic heuristic fallback)."
+                )
+            if not verify_only:
+                os.environ["MODEL_ASSET_MODE"] = "offline"
+                nli_verifier.reset_nli_cache()
+                if not nli_verifier.is_nli_verifier_available(settings):
+                    raise RuntimeError(
+                        f"Offline verification failed for NLI verifier '{settings.NLI_MODEL_NAME}'."
+                    )
+            print(
+                f"OK: Pinned NLI verifier assets verified locally: "
+                f"{settings.NLI_MODEL_NAME} @ {settings.NLI_MODEL_REVISION}"
+            )
         return 0
     except Exception as exc:
         print(f"FAILED: {exc}", file=sys.stderr)
@@ -95,8 +118,13 @@ def main() -> None:
         action="store_true",
         help="Verify pinned assets exist in local cache without network access.",
     )
+    parser.add_argument(
+        "--skip-nli",
+        action="store_true",
+        help="Skip verifying/preparing the optional semantic NLI verifier model.",
+    )
     args = parser.parse_args()
-    raise SystemExit(prepare_or_verify(verify_only=args.verify_only))
+    raise SystemExit(prepare_or_verify(verify_only=args.verify_only, include_nli=not args.skip_nli))
 
 
 if __name__ == "__main__":

@@ -150,7 +150,7 @@ def test_prepare_models_cli_verify_only_missing_assets_fails_cleanly(tmp_path):
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
     )
     assert proc.returncode != 0
     combined = proc.stdout + proc.stderr
