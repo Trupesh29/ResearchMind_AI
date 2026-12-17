@@ -56,7 +56,9 @@ describe("ResearchAssistantPage Split Workspace & Grounded Chat", () => {
     localStorage.clear();
     localStorage.setItem("selected_workspace_id", "ws-test-1");
 
-    vi.spyOn(client.api, "listAllWorkspaces").mockResolvedValue([mockWorkspace]);
+    vi.spyOn(client.api, "listAllWorkspaces").mockResolvedValue([
+      mockWorkspace,
+    ]);
     vi.spyOn(client.api, "listPapers").mockResolvedValue({
       items: [mockPaper1, mockPaper2],
       next_cursor: null,
@@ -96,7 +98,8 @@ describe("ResearchAssistantPage Split Workspace & Grounded Chat", () => {
           id: "msg-2",
           conversation_id: "conv-1",
           role: "assistant",
-          content: "Self-attention computes representations without recurrence [1].",
+          content:
+            "Self-attention computes representations without recurrence [1].",
           is_abstention: false,
           citations: [
             {
@@ -105,7 +108,8 @@ describe("ResearchAssistantPage Split Workspace & Grounded Chat", () => {
               paper_id: "paper-1",
               paper_title: "Attention Is All You Need",
               page_number: 3,
-              exact_quote: "The Transformer relies entirely on self-attention mechanisms.",
+              exact_quote:
+                "The Transformer relies entirely on self-attention mechanisms.",
               score: 0.035,
             },
           ],
@@ -126,7 +130,9 @@ describe("ResearchAssistantPage Split Workspace & Grounded Chat", () => {
         /Research Assistant/i,
       );
       expect(screen.getByText(/Grounded Research Chat/i)).toBeInTheDocument();
-      expect(screen.getAllByText(/Attention Is All You Need/i).length).toBeGreaterThan(0);
+      expect(
+        screen.getAllByText(/Attention Is All You Need/i).length,
+      ).toBeGreaterThan(0);
     });
   });
 
@@ -145,7 +151,8 @@ describe("ResearchAssistantPage Split Workspace & Grounded Chat", () => {
           paper_id: "paper-2",
           paper_title: "Graph Neural Networks in Molecular Discovery",
           page_number: 2,
-          exact_quote: "Halicin was discovered using a deep graph neural network.",
+          exact_quote:
+            "Halicin was discovered using a deep graph neural network.",
           score: 0.04,
         },
       ],
@@ -156,19 +163,33 @@ describe("ResearchAssistantPage Split Workspace & Grounded Chat", () => {
     render(<ResearchAssistantPage onNavigate={onNavigateMock} />);
 
     await waitFor(() => {
-      expect(screen.getAllByText(/Attention Is All You Need/i).length).toBeGreaterThan(0);
-      expect(screen.getByPlaceholderText(/Ask a grounded question across selected papers/i)).toBeInTheDocument();
+      expect(
+        screen.getAllByText(/Attention Is All You Need/i).length,
+      ).toBeGreaterThan(0);
+      expect(
+        screen.getByPlaceholderText(
+          /Ask a grounded question across selected papers/i,
+        ),
+      ).toBeInTheDocument();
     });
 
-    const input = screen.getByPlaceholderText(/Ask a grounded question across selected papers/i);
-    fireEvent.change(input, { target: { value: "How does GNN predict antibacterial activity?" } });
+    const input = screen.getByPlaceholderText(
+      /Ask a grounded question across selected papers/i,
+    );
+    fireEvent.change(input, {
+      target: { value: "How does GNN predict antibacterial activity?" },
+    });
 
     const askButton = screen.getByRole("button", { name: /Ask/i });
     expect(askButton).toBeEnabled();
     fireEvent.click(askButton);
 
     await waitFor(() => {
-      expect(screen.getByText(/Halicin was discovered using a deep graph neural network/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          /Halicin was discovered using a deep graph neural network/i,
+        ),
+      ).toBeInTheDocument();
       expect(screen.getAllByText(/\[1\]/i).length).toBeGreaterThan(0);
     });
   });
@@ -179,7 +200,8 @@ describe("ResearchAssistantPage Split Workspace & Grounded Chat", () => {
       message_id: "msg-abstain-1",
       query: "What is the capital of Mars?",
       rewritten_query: null,
-      answer: "Based on the provided research papers, there is insufficient evidence to answer your query.",
+      answer:
+        "Based on the provided research papers, there is insufficient evidence to answer your query.",
       is_abstention: true,
       citations: [],
       retrieved_passages: [],
@@ -189,44 +211,433 @@ describe("ResearchAssistantPage Split Workspace & Grounded Chat", () => {
     render(<ResearchAssistantPage onNavigate={onNavigateMock} />);
 
     await waitFor(() => {
-      expect(screen.getAllByText(/Attention Is All You Need/i).length).toBeGreaterThan(0);
-      expect(screen.getByPlaceholderText(/Ask a grounded question across selected papers/i)).toBeInTheDocument();
+      expect(
+        screen.getAllByText(/Attention Is All You Need/i).length,
+      ).toBeGreaterThan(0);
+      expect(
+        screen.getByPlaceholderText(
+          /Ask a grounded question across selected papers/i,
+        ),
+      ).toBeInTheDocument();
     });
 
-    const input = screen.getByPlaceholderText(/Ask a grounded question across selected papers/i);
-    fireEvent.change(input, { target: { value: "What is the capital of Mars?" } });
+    const input = screen.getByPlaceholderText(
+      /Ask a grounded question across selected papers/i,
+    );
+    fireEvent.change(input, {
+      target: { value: "What is the capital of Mars?" },
+    });
 
     const askButton = screen.getByRole("button", { name: /Ask/i });
     expect(askButton).toBeEnabled();
     fireEvent.click(askButton);
 
     await waitFor(() => {
-      expect(screen.getByText(/Honest Abstention: Evidence is insufficient/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/Honest Abstention: Evidence is insufficient/i),
+      ).toBeInTheDocument();
     });
   });
 
   it("loads ready papers when switching workspaces via #assistant-ws-select", async () => {
-    const ws2 = { ...mockWorkspace, id: "ws-test-2", name: "Biology Workspace", ready_count: 1 };
-    const ws2Paper = { ...mockPaper1, id: "paper-bio-1", workspace_id: "ws-test-2", title: "Bio Paper" };
+    const ws2 = {
+      ...mockWorkspace,
+      id: "ws-test-2",
+      name: "Biology Workspace",
+      ready_count: 1,
+    };
+    const ws2Paper = {
+      ...mockPaper1,
+      id: "paper-bio-1",
+      workspace_id: "ws-test-2",
+      title: "Bio Paper",
+    };
 
-    vi.spyOn(client.api, "listAllWorkspaces").mockResolvedValue([mockWorkspace, ws2]);
-    vi.spyOn(client.api, "listPapers").mockImplementation(async (wsId: string) => ({
-      items: wsId === "ws-test-2" ? [ws2Paper] : [mockPaper1, mockPaper2],
-      next_cursor: null,
-      total_count: wsId === "ws-test-2" ? 1 : 2,
-    }));
+    vi.spyOn(client.api, "listAllWorkspaces").mockResolvedValue([
+      mockWorkspace,
+      ws2,
+    ]);
+    vi.spyOn(client.api, "listPapers").mockImplementation(
+      async (wsId: string) => ({
+        items: wsId === "ws-test-2" ? [ws2Paper] : [mockPaper1, mockPaper2],
+        next_cursor: null,
+        total_count: wsId === "ws-test-2" ? 1 : 2,
+      }),
+    );
     vi.spyOn(client.assistantApi, "listConversations").mockResolvedValue([]);
 
     render(<ResearchAssistantPage onNavigate={onNavigateMock} />);
 
-    const select = await waitFor(() => document.getElementById("assistant-ws-select") as HTMLSelectElement);
+    const select = await waitFor(
+      () => document.getElementById("assistant-ws-select") as HTMLSelectElement,
+    );
     await waitFor(() => expect(select.options.length).toBe(2));
 
     fireEvent.change(select, { target: { value: "ws-test-2" } });
 
     await waitFor(() => {
       expect(screen.getAllByText("Bio Paper").length).toBeGreaterThan(0);
-      expect(document.querySelectorAll("input[type='checkbox']").length).toBe(1);
+      expect(document.querySelectorAll("input[type='checkbox']").length).toBe(
+        1,
+      );
+    });
+  });
+
+  it("displays accurate verification_mode wording for NLI, heuristic fallback, and abstention", async () => {
+    const querySpy = vi.spyOn(client.assistantApi, "query");
+    querySpy
+      .mockResolvedValueOnce({
+        conversation_id: "conv-1",
+        message_id: "msg-nli",
+        query: "Q1",
+        answer: "Verified answer [1].",
+        is_abstention: false,
+        verification_mode: "nli+numeric",
+        citations: [],
+        retrieved_passages: [],
+        timings: { retrieval_ms: 10, generation_ms: 20, total_ms: 30 },
+      })
+      .mockResolvedValueOnce({
+        conversation_id: "conv-1",
+        message_id: "msg-heur",
+        query: "Q2",
+        answer: "Fallback answer [1].",
+        is_abstention: false,
+        verification_mode: "heuristic_fallback",
+        citations: [],
+        retrieved_passages: [],
+        timings: { retrieval_ms: 10, generation_ms: 20, total_ms: 30 },
+      })
+      .mockResolvedValueOnce({
+        conversation_id: "conv-1",
+        message_id: "msg-abs",
+        query: "Q3",
+        answer: "Insufficient evidence.",
+        is_abstention: true,
+        verification_mode: "not_applicable",
+        citations: [],
+        retrieved_passages: [],
+        timings: { retrieval_ms: 10, generation_ms: 20, total_ms: 30 },
+      });
+
+    render(<ResearchAssistantPage onNavigate={onNavigateMock} />);
+    await waitFor(
+      () => {
+        expect(
+          screen.getAllByText(/Attention Is All You Need/i).length,
+        ).toBeGreaterThan(0);
+      },
+      { timeout: 4000 },
+    );
+
+    const input = screen.getByPlaceholderText(
+      /Ask a grounded question across selected papers/i,
+    );
+    const askButton = screen.getByRole("button", { name: /Ask/i });
+
+    fireEvent.change(input, { target: { value: "Q1" } });
+    fireEvent.click(askButton);
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Claim checks: Semantic NLI \+ numeric\/polarity/i),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.change(input, { target: { value: "Q2" } });
+    fireEvent.click(askButton);
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          /Claim checks: Heuristic fallback \(not semantically verified\)/i,
+        ),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.change(input, { target: { value: "Q3" } });
+    fireEvent.click(askButton);
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          /Claim checks: Not applicable \(no claim verification ran\)/i,
+        ),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("formats markdown-lite assistant messages safely and links inline citations to evidence", async () => {
+    vi.spyOn(client.assistantApi, "query").mockResolvedValue({
+      conversation_id: "conv-fmt",
+      message_id: "msg-fmt",
+      query: "Summarize key findings",
+      rewritten_query: null,
+      answer: "**Key finding:**\n- Self-attention replaces recurrence [1].",
+      is_abstention: false,
+      verification_mode: "nli+numeric",
+      citations: [
+        {
+          citation_id: "[1]",
+          passage_id: "chunk-1",
+          paper_id: "paper-1",
+          paper_title: "Attention Is All You Need",
+          page_number: 3,
+          exact_quote:
+            "The Transformer relies entirely on self-attention mechanisms.",
+          score: 0.04,
+        },
+      ],
+      retrieved_passages: [],
+      timings: { retrieval_ms: 10, generation_ms: 20, total_ms: 30 },
+    });
+
+    const { container } = render(
+      <ResearchAssistantPage onNavigate={onNavigateMock} />,
+    );
+    await waitFor(
+      () => {
+        expect(
+          screen.getAllByText(/Attention Is All You Need/i).length,
+        ).toBeGreaterThan(0);
+        expect(
+          screen.getByPlaceholderText(
+            /Ask a grounded question across selected papers/i,
+          ),
+        ).toBeInTheDocument();
+      },
+      { timeout: 4000 },
+    );
+
+    expect(container.querySelector(".assistant-split-grid")).not.toBeNull();
+
+    const input = screen.getByPlaceholderText(
+      /Ask a grounded question across selected papers/i,
+    );
+    fireEvent.change(input, { target: { value: "Summarize key findings" } });
+    fireEvent.click(screen.getByRole("button", { name: /Ask/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Key finding:")).toBeInTheDocument();
+      expect(
+        screen.queryByText(/\*\*Key finding:\*\*/),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByText(/Supporting Citation Quote \(Page 3\)/i),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("distinguishes abstention closest-evidence banner and renders cross-boundary page spans", async () => {
+    vi.spyOn(client.assistantApi, "query").mockResolvedValueOnce({
+      conversation_id: "conv-abs-closest",
+      message_id: "msg-abs-closest",
+      query: "What is the capital of Mars?",
+      rewritten_query: null,
+      answer:
+        "Based on the provided research papers, there is insufficient evidence to answer your query.",
+      is_abstention: true,
+      verification_mode: "not_applicable",
+      citations: [
+        {
+          citation_id: "[1]",
+          passage_id: "ch-abs-1",
+          paper_id: "paper-1",
+          paper_title: "Attention Is All You Need",
+          page_number: 1,
+          page_end: 2,
+          section_title: "Results",
+          exact_quote: "Multi-page closest retrieved excerpt.",
+          score: 0.42,
+        },
+      ],
+      retrieved_passages: [],
+      timings: { retrieval_ms: 10.0, generation_ms: 15.0, total_ms: 25.0 },
+    });
+
+    render(<ResearchAssistantPage onNavigate={onNavigateMock} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByPlaceholderText(
+          /Ask a grounded question across selected papers/i,
+        ),
+      ).toBeInTheDocument();
+    });
+
+    const input = screen.getByPlaceholderText(
+      /Ask a grounded question across selected papers/i,
+    );
+    fireEvent.change(input, {
+      target: { value: "What is the capital of Mars?" },
+    });
+    const askButton = screen.getByRole("button", { name: /Ask/i });
+    await waitFor(() => {
+      expect(askButton).toBeEnabled();
+    });
+    fireEvent.click(askButton);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          /Closest Retrieved Evidence \(insufficient to answer\):/i,
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          /Closest Retrieved Passage — Not Supporting Answer \(Pages 1–2\):/i,
+        ),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("keeps plain publication reference [2] non-clickable while [1] and [3] open page 1 and page 2", async () => {
+    const pubrefCitations = [
+      {
+        citation_id: "[1]",
+        passage_id: "ch-col-1",
+        paper_id: "paper-1",
+        paper_title: "Attention Is All You Need",
+        page_number: 1,
+        section_title: "Methodology",
+        exact_quote: "This paper describes the experimental setup.",
+        score: 0.95,
+      },
+      {
+        citation_id: "[3]",
+        passage_id: "ch-col-1",
+        paper_id: "paper-1",
+        paper_title: "Attention Is All You Need",
+        page_number: 2,
+        section_title: "Methodology",
+        exact_quote:
+          "Sparse attention [2] reduces memory usage on long sequences.",
+        score: 0.95,
+      },
+    ];
+    const pubrefAnswer =
+      "This paper describes the experimental setup. [1]\nSparse attention [2] reduces memory usage on long sequences. [3]";
+
+    vi.spyOn(client.assistantApi, "query").mockResolvedValueOnce({
+      conversation_id: "conv-pubref-collision",
+      message_id: "msg-pubref-collision",
+      query: "Describe experimental setup and sparse attention",
+      rewritten_query: null,
+      answer: pubrefAnswer,
+      is_abstention: false,
+      verification_mode: "heuristic_fallback",
+      citations: pubrefCitations,
+      retrieved_passages: [],
+      timings: { retrieval_ms: 10.0, generation_ms: 15.0, total_ms: 25.0 },
+    });
+    vi.spyOn(client.assistantApi, "getConversation").mockImplementation(
+      async (convId: string) => {
+        if (convId === "conv-pubref-collision") {
+          return {
+            id: "conv-pubref-collision",
+            workspace_id: "ws-test-1",
+            title: "Describe experimental setup",
+            messages: [
+              {
+                id: "msg-pubref-u",
+                conversation_id: "conv-pubref-collision",
+                role: "user",
+                content: "Describe experimental setup and sparse attention",
+                is_abstention: false,
+                citations: [],
+                selected_paper_ids: ["paper-1"],
+                created_at: "2026-10-16T10:02:00Z",
+              },
+              {
+                id: "msg-pubref-collision",
+                conversation_id: "conv-pubref-collision",
+                role: "assistant",
+                content: pubrefAnswer,
+                is_abstention: false,
+                citations: pubrefCitations,
+                selected_paper_ids: ["paper-1"],
+                created_at: "2026-10-16T10:02:01Z",
+              },
+            ],
+            created_at: "2026-10-16T10:02:00Z",
+            updated_at: "2026-10-16T10:02:01Z",
+          };
+        }
+        return {
+          id: "conv-1",
+          workspace_id: "ws-test-1",
+          title: "Transformer Attention Analysis",
+          messages: [],
+          created_at: "2026-10-16T10:00:00Z",
+          updated_at: "2026-10-16T10:05:00Z",
+        };
+      },
+    );
+
+    render(<ResearchAssistantPage onNavigate={onNavigateMock} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByPlaceholderText(
+          /Ask a grounded question across selected papers/i,
+        ),
+      ).toBeInTheDocument();
+    });
+
+    const input = screen.getByPlaceholderText(
+      /Ask a grounded question across selected papers/i,
+    );
+    fireEvent.change(input, {
+      target: { value: "Describe experimental setup and sparse attention" },
+    });
+    const askButton = screen.getByRole("button", { name: /Ask/i });
+    await waitFor(() => {
+      expect(askButton).toBeEnabled();
+    });
+    fireEvent.click(askButton);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          /Sparse attention \[2\] reduces memory usage on long sequences\./i,
+        ),
+      ).toBeInTheDocument();
+    });
+
+    // Plain publication reference [2] must remain non-clickable text (no button named [2])
+    expect(screen.queryByRole("button", { name: "[2]" })).toBeNull();
+
+    const assistantMsgs = document.querySelectorAll(
+      "[data-testid='chat-message-assistant']",
+    );
+    const latestMsg = assistantMsgs[assistantMsgs.length - 1] as HTMLElement;
+    const latestButtons = latestMsg.querySelectorAll("button");
+
+    // [1] opens Page 1 and its quote
+    const cit1 = Array.from(latestButtons).find((b) =>
+      b.textContent?.trim().startsWith("[1]"),
+    )!;
+    fireEvent.click(cit1);
+    await waitFor(() => {
+      const banner = screen.getByTestId("evidence-quote-banner");
+      expect(banner).toHaveTextContent(
+        /Supporting Citation Quote \(Page 1\):/i,
+      );
+      expect(banner).toHaveTextContent(
+        /"This paper describes the experimental setup\."/i,
+      );
+    });
+
+    // [3] opens Page 2 and its quote
+    const cit3 = Array.from(latestButtons).find((b) =>
+      b.textContent?.trim().startsWith("[3]"),
+    )!;
+    fireEvent.click(cit3);
+    await waitFor(() => {
+      const banner = screen.getByTestId("evidence-quote-banner");
+      expect(banner).toHaveTextContent(
+        /Supporting Citation Quote \(Page 2\):/i,
+      );
+      expect(banner).toHaveTextContent(
+        /"Sparse attention \[2\] reduces memory usage on long sequences\."/i,
+      );
     });
   });
 });

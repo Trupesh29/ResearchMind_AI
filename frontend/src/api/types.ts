@@ -242,7 +242,6 @@ export interface SectionsListResponse {
   is_stale?: boolean;
 }
 
-
 export interface RetrievalPassage {
   chunk_id: string;
   paper_id: string;
@@ -299,6 +298,7 @@ export interface CitationItem {
   paper_id: string;
   paper_title: string;
   page_number: number;
+  page_end?: number | null;
   section_title?: string | null;
   exact_quote: string;
   score: number;
@@ -312,6 +312,9 @@ export interface ResearchQueryRequest {
   conversation_id?: string | null;
 }
 
+export type VerificationMode =
+  "nli+numeric" | "heuristic_fallback" | "mixed" | "not_applicable";
+
 export interface ResearchAssistantResponse {
   conversation_id: string;
   message_id: string;
@@ -319,6 +322,7 @@ export interface ResearchAssistantResponse {
   rewritten_query?: string | null;
   answer: string;
   is_abstention: boolean;
+  verification_mode?: VerificationMode;
   citations: CitationItem[];
   retrieved_passages: RetrievalPassage[];
   timings: {

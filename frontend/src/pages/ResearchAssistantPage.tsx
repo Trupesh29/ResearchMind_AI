@@ -29,6 +29,7 @@ import {
   CitationItem,
   ConversationSummary,
   ResearchAssistantResponse,
+  VerificationMode,
 } from "../api/types";
 import { PdfViewerModal } from "../components/library/PdfViewerModal";
 
@@ -41,6 +42,7 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   is_abstention?: boolean;
+  verification_mode?: VerificationMode;
   citations?: CitationItem[];
   rewritten_query?: string | null;
   timings?: {
@@ -51,11 +53,239 @@ interface ChatMessage {
   created_at: string;
 }
 
+function renderInlineTokens(
+  text: string,
+  citations: CitationItem[] | undefined,
+  activeCitationId: string | null,
+  onCitationClick: ((cit: CitationItem) => void) | undefined,
+  isUser: boolean,
+): React.ReactNode[] {
+  const tokenRegex = /(\*\*[^*]+\*\*|`[^`]+`|\[\d+\])/g;
+  const parts = text.split(tokenRegex);
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          style={{
+            fontFamily: "var(--font-mono)",
+            fontSize: "0.92em",
+            padding: "1px 5px",
+            borderRadius: "4px",
+            background: isUser
+              ? "rgba(255,255,255,0.18)"
+              : "var(--surface-sunken)",
+          }}
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (/^\[\d+\]$/.test(part) && citations && onCitationClick) {
+      const matched = citations.find((c) => c.citation_id === part);
+      if (matched) {
+        const isActive = activeCitationId === matched.citation_id;
+        return (
+          <button
+            key={idx}
+            type="button"
+            onClick={() => onCitationClick(matched)}
+            title={`${matched.paper_title || "Source"} (p.${matched.page_number})`}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              padding: "0 5px",
+              margin: "0 2px",
+              fontSize: "11px",
+              fontWeight: 700,
+              lineHeight: 1.5,
+              borderRadius: "var(--r-sm)",
+              border: "1px solid var(--hairline)",
+              background: isActive
+                ? "var(--blue-action)"
+                : "var(--blue-surface)",
+              color: isActive ? "#ffffff" : "var(--blue-on-surface)",
+              cursor: "pointer",
+              verticalAlign: "baseline",
+            }}
+          >
+            {part}
+          </button>
+        );
+      }
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+const FormattedMessageContent: React.FC<{
+  content: string;
+  citations?: CitationItem[];
+  activeCitationId?: string | null;
+  onCitationClick?: (cit: CitationItem) => void;
+  isUser?: boolean;
+}> = ({
+  content,
+  citations,
+  activeCitationId = null,
+  onCitationClick,
+  isUser = false,
+}) => {
+  const lines = content.split(/\r?\n/);
+  const blocks: React.ReactNode[] = [];
+  let listItems: string[] = [];
+  let listOrdered = false;
+  let orderedStart = 1;
+  let blockKey = 0;
+
+  const flushList = () => {
+    if (listItems.length === 0) return;
+    if (listOrdered) {
+      blocks.push(
+        <ol
+          key={`list-${blockKey++}`}
+          start={orderedStart !== 1 ? orderedStart : undefined}
+          style={{
+            margin: "4px 0 6px 0",
+            paddingLeft: "18px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "4px",
+          }}
+        >
+          {listItems.map((item, idx) => (
+            <li key={idx}>
+              {renderInlineTokens(
+                item,
+                citations,
+                activeCitationId,
+                onCitationClick,
+                isUser,
+              )}
+            </li>
+          ))}
+        </ol>,
+      );
+    } else {
+      blocks.push(
+        <ul
+          key={`list-${blockKey++}`}
+          style={{
+            margin: "4px 0 6px 0",
+            paddingLeft: "18px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "4px",
+          }}
+        >
+          {listItems.map((item, idx) => (
+            <li key={idx}>
+              {renderInlineTokens(
+                item,
+                citations,
+                activeCitationId,
+                onCitationClick,
+                isUser,
+              )}
+            </li>
+          ))}
+        </ul>,
+      );
+    }
+    listItems = [];
+    orderedStart = 1;
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    const bulletMatch = trimmed.match(/^[-*]\s+(.+)$/);
+    const orderedMatch = trimmed.match(/^(\d+)[.)]\s+(.+)$/);
+
+    if (bulletMatch) {
+      if (listItems.length > 0 && listOrdered) flushList();
+      listOrdered = false;
+      listItems.push(bulletMatch[1]);
+      continue;
+    }
+    if (orderedMatch) {
+      if (listItems.length > 0 && !listOrdered) flushList();
+      if (listItems.length === 0) {
+        orderedStart = Math.max(1, parseInt(orderedMatch[1], 10));
+      }
+      listOrdered = true;
+      listItems.push(orderedMatch[2]);
+      continue;
+    }
+
+    flushList();
+    if (!trimmed) continue;
+
+    const headingMatch = trimmed.match(/^#{1,3}\s+(.+)$/);
+    if (headingMatch) {
+      blocks.push(
+        <div
+          key={`h-${blockKey++}`}
+          style={{
+            fontWeight: 700,
+            fontSize: "13px",
+            marginTop: "4px",
+            marginBottom: "2px",
+          }}
+        >
+          {renderInlineTokens(
+            headingMatch[1],
+            citations,
+            activeCitationId,
+            onCitationClick,
+            isUser,
+          )}
+        </div>,
+      );
+    } else {
+      blocks.push(
+        <p
+          key={`p-${blockKey++}`}
+          style={{ margin: 0, color: "inherit", lineHeight: 1.6 }}
+        >
+          {renderInlineTokens(
+            trimmed,
+            citations,
+            activeCitationId,
+            onCitationClick,
+            isUser,
+          )}
+        </p>,
+      );
+    }
+  }
+  flushList();
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "8px",
+        wordBreak: "break-word",
+        overflowWrap: "anywhere",
+      }}
+    >
+      {blocks}
+    </div>
+  );
+};
+
 export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
   onNavigate,
 }) => {
   // Navigation tab
-  const [activeTab, setActiveTab] = useState<"assistant" | "retrieval">("assistant");
+  const [activeTab, setActiveTab] = useState<"assistant" | "retrieval">(
+    "assistant",
+  );
 
   // Workspaces and ready papers state
   const [workspaces, setWorkspaces] = useState<WorkspaceItem[]>([]);
@@ -66,26 +296,43 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
 
   // Assistant Chat State
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [activeConversationId, setActiveConversationId] = useState<
+    string | null
+  >(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [assistantQuery, setAssistantQuery] = useState<string>("");
-  const [assistantMode, setAssistantMode] = useState<"concise" | "detailed" | "comparison">("concise");
+  const [assistantMode, setAssistantMode] = useState<
+    "concise" | "detailed" | "comparison"
+  >("concise");
   const [isSubmittingQuery, setIsSubmittingQuery] = useState<boolean>(false);
   const [assistantError, setAssistantError] = useState<string | null>(null);
 
   // Split Workspace: Left Pane Active Evidence / PDF state
-  const [activeEvidencePaper, setActiveEvidencePaper] = useState<PaperItem | null>(null);
+  const [activeEvidencePaper, setActiveEvidencePaper] =
+    useState<PaperItem | null>(null);
   const [activeEvidencePage, setActiveEvidencePage] = useState<number>(1);
-  const [activeEvidenceQuote, setActiveEvidenceQuote] = useState<string | null>(null);
+  const [activeEvidencePageEnd, setActiveEvidencePageEnd] = useState<
+    number | null
+  >(null);
+  const [activeEvidenceQuote, setActiveEvidenceQuote] = useState<string | null>(
+    null,
+  );
+  const [activeEvidenceIsAbstention, setActiveEvidenceIsAbstention] =
+    useState<boolean>(false);
   const [activeCitationId, setActiveCitationId] = useState<string | null>(null);
 
   // Retrieval Inspection Mode state
   const [retrievalQuery, setRetrievalQuery] = useState<string>("");
-  const [retrievalMode, setRetrievalMode] = useState<"hybrid" | "dense" | "sparse">("hybrid");
-  const [isSearchingRetrieval, setIsSearchingRetrieval] = useState<boolean>(false);
+  const [retrievalMode, setRetrievalMode] = useState<
+    "hybrid" | "dense" | "sparse"
+  >("hybrid");
+  const [isSearchingRetrieval, setIsSearchingRetrieval] =
+    useState<boolean>(false);
   const [retrievalError, setRetrievalError] = useState<string | null>(null);
   const [passages, setPassages] = useState<RetrievalPassage[] | null>(null);
-  const [diagnostics, setDiagnostics] = useState<RetrievalDiagnostics | null>(null);
+  const [diagnostics, setDiagnostics] = useState<RetrievalDiagnostics | null>(
+    null,
+  );
 
   // PDF modal state (for full screen viewing)
   const [modalPaper, setModalPaper] = useState<PaperItem | null>(null);
@@ -162,7 +409,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
     setActiveConversationId(null);
     const convListReqId = ++conversationsRequestIdRef.current;
     setActiveEvidencePaper(null);
+    setActiveEvidencePageEnd(null);
     setActiveEvidenceQuote(null);
+    setActiveEvidenceIsAbstention(false);
     setActiveCitationId(null);
 
     let isMounted = true;
@@ -249,7 +498,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
 
   const handleTogglePaper = (paperId: string) => {
     setSelectedPaperIds((prev) =>
-      prev.includes(paperId) ? prev.filter((id) => id !== paperId) : [...prev, paperId],
+      prev.includes(paperId)
+        ? prev.filter((id) => id !== paperId)
+        : [...prev, paperId],
     );
   };
 
@@ -350,6 +601,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
         role: "assistant",
         content: resp.answer,
         is_abstention: resp.is_abstention,
+        verification_mode: resp.verification_mode,
         citations: resp.citations,
         rewritten_query: resp.rewritten_query,
         timings: resp.timings,
@@ -360,14 +612,16 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
 
       // If citations exist, activate first citation in the split viewer
       if (resp.citations && resp.citations.length > 0) {
-        handleCitationClick(resp.citations[0]);
+        handleCitationClick(resp.citations[0], Boolean(resp.is_abstention));
       }
     } catch (err: any) {
       if (!ownsRequest()) return;
       if (err instanceof ApiClientError) {
         setAssistantError(`${err.code}: ${err.message}`);
       } else {
-        setAssistantError(err?.message || "Failed to query research assistant.");
+        setAssistantError(
+          err?.message || "Failed to query research assistant.",
+        );
       }
     } finally {
       if (ownsSlot()) {
@@ -378,10 +632,17 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
   };
 
   // Citation marker jump to split PDF viewer
-  const handleCitationClick = (cit: CitationItem) => {
+  const handleCitationClick = (
+    cit: CitationItem,
+    isAbstention: boolean = false,
+  ) => {
     setActiveCitationId(cit.citation_id);
     setActiveEvidenceQuote(cit.exact_quote);
     setActiveEvidencePage(cit.page_number);
+    setActiveEvidencePageEnd(
+      cit.page_end && cit.page_end > cit.page_number ? cit.page_end : null,
+    );
+    setActiveEvidenceIsAbstention(isAbstention);
 
     const paper = readyPapers.find((p) => p.id === cit.paper_id);
     if (paper) {
@@ -389,7 +650,10 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
     }
   };
 
-  const handleDeleteConversation = async (convId: string, e: React.MouseEvent) => {
+  const handleDeleteConversation = async (
+    convId: string,
+    e: React.MouseEvent,
+  ) => {
     e.stopPropagation();
     if (!window.confirm("Delete this conversation?")) return;
     try {
@@ -415,7 +679,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
         return;
       }
       if (selectedPaperIds.length === 0) {
-        setRetrievalError("Please select at least one ready paper to search across.");
+        setRetrievalError(
+          "Please select at least one ready paper to search across.",
+        );
         return;
       }
 
@@ -448,7 +714,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
           if (err instanceof ApiClientError) {
             setRetrievalError(`${err.code}: ${err.message}`);
           } else {
-            setRetrievalError(err?.message || "An unexpected error occurred during retrieval.");
+            setRetrievalError(
+              err?.message || "An unexpected error occurred during retrieval.",
+            );
           }
           setPassages(null);
           setDiagnostics(null);
@@ -459,7 +727,13 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
         }
       }
     },
-    [retrievalQuery, selectedWorkspaceId, selectedPaperIds, retrievalMode, isLoadingPapers],
+    [
+      retrievalQuery,
+      selectedWorkspaceId,
+      selectedPaperIds,
+      retrievalMode,
+      isLoadingPapers,
+    ],
   );
 
   const handleOpenPdfModal = (paper: PaperItem, pageNumber: number) => {
@@ -494,6 +768,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
             style={{
               display: "flex",
               alignItems: "center",
+              flexWrap: "wrap",
               gap: "10px",
               marginBottom: "8px",
             }}
@@ -508,7 +783,6 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
             >
               Research Assistant
             </h1>
-            <Badge variant="neutral">Planned · Phase 4</Badge>
             <Badge variant="info">Week 4 Grounded Assistant</Badge>
           </div>
           <p
@@ -520,14 +794,39 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
               lineHeight: 1.5,
             }}
           >
-            Evidence-grounded conversational synthesis over selected research documents
-            with split PDF viewing, verifiable claim citations, and calibrated honest abstention.
+            Evidence-grounded conversational synthesis over selected research
+            documents with split PDF viewing, verifiable claim citations, and
+            calibrated honest abstention.
           </p>
         </div>
-        <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
+        <div
+          style={{
+            display: "flex",
+            gap: "10px",
+            alignItems: "center",
+            flexWrap: "wrap",
+            maxWidth: "100%",
+          }}
+        >
           {/* Workspace select */}
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <label htmlFor="assistant-ws-select" style={{ fontSize: "12px", fontWeight: 500, color: "var(--text-secondary)" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              minWidth: 0,
+              maxWidth: "100%",
+            }}
+          >
+            <label
+              htmlFor="assistant-ws-select"
+              style={{
+                fontSize: "12px",
+                fontWeight: 500,
+                color: "var(--text-secondary)",
+                flexShrink: 0,
+              }}
+            >
               Workspace:
             </label>
             <select
@@ -542,6 +841,8 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                 border: "1px solid var(--hairline)",
                 background: "var(--surface)",
                 color: "var(--text-primary)",
+                maxWidth: "240px",
+                minWidth: 0,
               }}
             >
               {workspaces.map((ws) => (
@@ -567,7 +868,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
         }}
       >
         <Card elevation={1}>
-          <div style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}>
+          <div
+            style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}
+          >
             <div
               style={{
                 width: "36px",
@@ -602,15 +905,18 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                   lineHeight: 1.5,
                 }}
               >
-                Ask complex research questions with strict answer grounding. Every generated claim
-                includes direct quotes from source chunks and explicit page references.
+                Ask complex research questions with strict answer grounding.
+                Every generated claim includes direct quotes from source chunks
+                and explicit page references.
               </p>
             </div>
           </div>
         </Card>
 
         <Card elevation={1}>
-          <div style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}>
+          <div
+            style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}
+          >
             <div
               style={{
                 width: "36px",
@@ -645,15 +951,18 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                   lineHeight: 1.5,
                 }}
               >
-                Side-by-side conversational interface with integrated PDF viewer, highlighting exact
-                text spans and bounding boxes when clicking citation pills.
+                Side-by-side conversational interface with integrated PDF
+                viewer, highlighting exact text spans and bounding boxes when
+                clicking citation pills.
               </p>
             </div>
           </div>
         </Card>
 
         <Card elevation={1}>
-          <div style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}>
+          <div
+            style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}
+          >
             <div
               style={{
                 width: "36px",
@@ -688,8 +997,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                   lineHeight: 1.5,
                 }}
               >
-                Refuses hallucination. If a query cannot be answered with high confidence from ingested
-                workspace literature, the assistant reports evidence gaps explicitly.
+                Refuses hallucination. If a query cannot be answered with high
+                confidence from ingested workspace literature, the assistant
+                reports evidence gaps explicitly.
               </p>
             </div>
           </div>
@@ -705,9 +1015,23 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
           border: "1px solid var(--hairline)",
         }}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-          <span style={{ fontSize: "13px", fontWeight: 600, color: "var(--text-primary)" }}>
-            Selected Scope ({selectedPaperIds.length} of {readyPapers.length} ready papers):
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: "8px",
+          }}
+        >
+          <span
+            style={{
+              fontSize: "13px",
+              fontWeight: 600,
+              color: "var(--text-primary)",
+            }}
+          >
+            Selected Scope ({selectedPaperIds.length} of {readyPapers.length}{" "}
+            ready papers):
           </span>
           {readyPapers.length > 0 && (
             <button
@@ -723,16 +1047,33 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                 textDecoration: "underline",
               }}
             >
-              {selectedPaperIds.length === readyPapers.length ? "Deselect All" : "Select All"}
+              {selectedPaperIds.length === readyPapers.length
+                ? "Deselect All"
+                : "Select All"}
             </button>
           )}
         </div>
 
         {isLoadingPapers ? (
-          <p style={{ fontSize: "13px", color: "var(--text-secondary)", margin: 0 }}>Loading ready papers...</p>
+          <p
+            style={{
+              fontSize: "13px",
+              color: "var(--text-secondary)",
+              margin: 0,
+            }}
+          >
+            Loading ready papers...
+          </p>
         ) : readyPapers.length === 0 ? (
-          <p style={{ fontSize: "13px", color: "var(--text-secondary)", margin: 0 }}>
-            No ready papers found in this workspace. Upload and process papers in the Library first.
+          <p
+            style={{
+              fontSize: "13px",
+              color: "var(--text-secondary)",
+              margin: 0,
+            }}
+          >
+            No ready papers found in this workspace. Upload and process papers
+            in the Library first.
           </p>
         ) : (
           <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
@@ -749,9 +1090,13 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                     borderRadius: "var(--r-md)",
                     fontSize: "12px",
                     cursor: "pointer",
-                    background: isChecked ? "var(--blue-surface)" : "var(--surface)",
+                    background: isChecked
+                      ? "var(--blue-surface)"
+                      : "var(--surface)",
                     border: `1px solid ${isChecked ? "var(--blue-action)" : "var(--hairline)"}`,
-                    color: isChecked ? "var(--blue-action)" : "var(--text-primary)",
+                    color: isChecked
+                      ? "var(--blue-action)"
+                      : "var(--text-primary)",
                     userSelect: "none",
                   }}
                 >
@@ -761,7 +1106,14 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                     onChange={() => handleTogglePaper(paper.id)}
                     style={{ cursor: "pointer" }}
                   />
-                  <span style={{ maxWidth: "220px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  <span
+                    style={{
+                      maxWidth: "220px",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
                     {paper.title || paper.original_filename}
                   </span>
                 </label>
@@ -772,7 +1124,15 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
       </div>
 
       {/* Tabs Header */}
-      <div style={{ display: "flex", gap: "8px", borderBottom: "1px solid var(--hairline)", paddingBottom: "8px" }}>
+      <div
+        style={{
+          display: "flex",
+          gap: "8px",
+          flexWrap: "wrap",
+          borderBottom: "1px solid var(--hairline)",
+          paddingBottom: "8px",
+        }}
+      >
         <Button
           variant={activeTab === "assistant" ? "blue" : "ghost"}
           size="sm"
@@ -793,22 +1153,12 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
 
       {/* TAB 1: Grounded Assistant Split Workspace */}
       {activeTab === "assistant" && (
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "minmax(320px, 1fr) minmax(360px, 1.2fr)",
-            gap: "20px",
-            alignItems: "stretch",
-          }}
-        >
+        <div className="assistant-split-grid">
           {/* LEFT PANE: Split Evidence & PDF Viewer */}
           <Card
             elevation={2}
+            className="assistant-pane assistant-pane--evidence"
             style={{
-              display: "flex",
-              flexDirection: "column",
-              height: "720px",
-              overflow: "hidden",
               border: "1px solid var(--hairline-strong, #d1d5db)",
             }}
           >
@@ -821,10 +1171,25 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
+                flexWrap: "wrap",
+                gap: "8px",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", overflow: "hidden" }}>
-                <FileText size={18} color="var(--blue-action)" />
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  minWidth: 0,
+                  flex: "1 1 180px",
+                  overflow: "hidden",
+                }}
+              >
+                <FileText
+                  size={18}
+                  color="var(--blue-action)"
+                  style={{ flexShrink: 0 }}
+                />
                 <span
                   style={{
                     fontSize: "13px",
@@ -832,20 +1197,32 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                     overflow: "hidden",
                     textOverflow: "ellipsis",
                     whiteSpace: "nowrap",
-                    maxWidth: "240px",
+                    minWidth: 0,
                   }}
                 >
-                  {activeEvidencePaper ? (activeEvidencePaper.title || activeEvidencePaper.original_filename) : "Select Paper"}
+                  {activeEvidencePaper
+                    ? activeEvidencePaper.title ||
+                      activeEvidencePaper.original_filename
+                    : "Select Paper"}
                 </span>
-                {activeCitationId && <Badge variant="info">Active {activeCitationId}</Badge>}
+                {activeCitationId && (
+                  <Badge variant="info">Active {activeCitationId}</Badge>
+                )}
               </div>
 
-              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <div
+                style={{ display: "flex", alignItems: "center", gap: "6px" }}
+              >
                 {activeEvidencePaper && (
                   <Button
                     variant="soft"
                     size="sm"
-                    onClick={() => handleOpenPdfModal(activeEvidencePaper, activeEvidencePage)}
+                    onClick={() =>
+                      handleOpenPdfModal(
+                        activeEvidencePaper,
+                        activeEvidencePage,
+                      )
+                    }
                     aria-label="Maximize viewer"
                   >
                     <Maximize2 size={13} />
@@ -870,11 +1247,15 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
               <select
                 value={activeEvidencePaper?.id || ""}
                 onChange={(e) => {
-                  const p = readyPapers.find((item) => item.id === e.target.value);
+                  const p = readyPapers.find(
+                    (item) => item.id === e.target.value,
+                  );
                   if (p) {
                     setActiveEvidencePaper(p);
                     setActiveEvidencePage(1);
+                    setActiveEvidencePageEnd(null);
                     setActiveEvidenceQuote(null);
+                    setActiveEvidenceIsAbstention(false);
                     setActiveCitationId(null);
                   }
                 }}
@@ -895,14 +1276,25 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                 ))}
               </select>
 
-              <div style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: "12px" }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  fontSize: "12px",
+                }}
+              >
                 <span>Page:</span>
                 <input
                   type="number"
                   min={1}
                   max={activeEvidencePaper?.page_count || 100}
                   value={activeEvidencePage}
-                  onChange={(e) => setActiveEvidencePage(Math.max(1, parseInt(e.target.value) || 1))}
+                  onChange={(e) =>
+                    setActiveEvidencePage(
+                      Math.max(1, parseInt(e.target.value) || 1),
+                    )
+                  }
                   style={{
                     width: "48px",
                     padding: "3px 6px",
@@ -913,7 +1305,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                   }}
                 />
                 {activeEvidencePaper?.page_count && (
-                  <span style={{ color: "var(--text-muted)" }}>/ {activeEvidencePaper.page_count}</span>
+                  <span style={{ color: "var(--text-muted)" }}>
+                    / {activeEvidencePaper.page_count}
+                  </span>
                 )}
               </div>
             </div>
@@ -921,27 +1315,69 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
             {/* Cited Quote Callout Banner (if citation clicked) */}
             {activeEvidenceQuote && (
               <div
+                data-testid="evidence-quote-banner"
                 style={{
                   padding: "10px 16px",
-                  background: "var(--blue-surface)",
+                  background: activeEvidenceIsAbstention
+                    ? "rgba(255, 149, 0, 0.12)"
+                    : "var(--blue-surface)",
                   borderBottom: "1px solid var(--hairline)",
                   fontSize: "12px",
                   color: "var(--text-primary)",
                   lineHeight: 1.5,
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px" }}>
-                  <CheckCircle2 size={14} color="var(--blue-action)" />
-                  <strong style={{ color: "var(--blue-action)" }}>Supporting Citation Quote (Page {activeEvidencePage}):</strong>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    marginBottom: "4px",
+                  }}
+                >
+                  {activeEvidenceIsAbstention ? (
+                    <AlertCircle size={14} color="#b25000" />
+                  ) : (
+                    <CheckCircle2 size={14} color="var(--blue-action)" />
+                  )}
+                  <strong
+                    style={{
+                      color: activeEvidenceIsAbstention
+                        ? "#b25000"
+                        : "var(--blue-action)",
+                    }}
+                  >
+                    {activeEvidenceIsAbstention
+                      ? "Closest Retrieved Passage — Not Supporting Answer"
+                      : "Supporting Citation Quote"}{" "}
+                    (
+                    {activeEvidencePageEnd &&
+                    activeEvidencePageEnd > activeEvidencePage
+                      ? `Pages ${activeEvidencePage}–${activeEvidencePageEnd}`
+                      : `Page ${activeEvidencePage}`}
+                    ):
+                  </strong>
                 </div>
-                <p style={{ margin: 0, fontStyle: "italic", fontFamily: "var(--font-mono, monospace)" }}>
+                <p
+                  style={{
+                    margin: 0,
+                    fontStyle: "italic",
+                    fontFamily: "var(--font-mono, monospace)",
+                  }}
+                >
                   "{activeEvidenceQuote}"
                 </p>
               </div>
             )}
 
             {/* Embedded Iframe Preview */}
-            <div style={{ flex: 1, position: "relative", background: "var(--surface-soft)" }}>
+            <div
+              style={{
+                flex: 1,
+                position: "relative",
+                background: "var(--surface-soft)",
+              }}
+            >
               {activeEvidencePaper ? (
                 <iframe
                   key={`${activeEvidencePaper.id}-page-${activeEvidencePage}`}
@@ -954,8 +1390,18 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                   }}
                 />
               ) : (
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", color: "var(--text-muted)", fontSize: "13px" }}>
-                  Select a paper above or click a citation marker in chat to inspect evidence.
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    height: "100%",
+                    color: "var(--text-muted)",
+                    fontSize: "13px",
+                  }}
+                >
+                  Select a paper above or click a citation marker in chat to
+                  inspect evidence.
                 </div>
               )}
             </div>
@@ -964,11 +1410,8 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
           {/* RIGHT PANE: Conversational Research Chat */}
           <Card
             elevation={2}
+            className="assistant-pane assistant-pane--chat"
             style={{
-              display: "flex",
-              flexDirection: "column",
-              height: "720px",
-              overflow: "hidden",
               border: "1px solid var(--hairline-strong, #d1d5db)",
             }}
           >
@@ -981,20 +1424,49 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
+                flexWrap: "wrap",
+                gap: "8px",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <MessageSquare size={18} color="var(--blue-action)" />
-                <span style={{ fontSize: "14px", fontWeight: 600, color: "var(--text-primary)" }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  minWidth: 0,
+                }}
+              >
+                <MessageSquare
+                  size={18}
+                  color="var(--blue-action)"
+                  style={{ flexShrink: 0 }}
+                />
+                <span
+                  style={{
+                    fontSize: "14px",
+                    fontWeight: 600,
+                    color: "var(--text-primary)",
+                  }}
+                >
                   Grounded Research Chat
                 </span>
               </div>
 
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  minWidth: 0,
+                  maxWidth: "100%",
+                }}
+              >
                 {conversations.length > 0 && (
                   <select
                     value={activeConversationId || ""}
-                    onChange={(e) => setActiveConversationId(e.target.value || null)}
+                    onChange={(e) =>
+                      setActiveConversationId(e.target.value || null)
+                    }
                     style={{
                       fontSize: "12px",
                       padding: "4px 8px",
@@ -1016,7 +1488,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={(e) => handleDeleteConversation(activeConversationId, e)}
+                    onClick={(e) =>
+                      handleDeleteConversation(activeConversationId, e)
+                    }
                     aria-label="Delete conversation"
                     style={{ padding: "4px" }}
                   >
@@ -1061,13 +1535,38 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
               }}
             >
               {chatMessages.length === 0 ? (
-                <div style={{ textAlign: "center", padding: "48px 16px", color: "var(--text-secondary)" }}>
-                  <MessageSquare size={32} style={{ margin: "0 auto 12px auto", opacity: 0.4 }} />
-                  <h3 style={{ fontSize: "15px", fontWeight: 600, margin: "0 0 6px 0", color: "var(--text-primary)" }}>
+                <div
+                  style={{
+                    textAlign: "center",
+                    padding: "48px 16px",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <MessageSquare
+                    size={32}
+                    style={{ margin: "0 auto 12px auto", opacity: 0.4 }}
+                  />
+                  <h3
+                    style={{
+                      fontSize: "15px",
+                      fontWeight: 600,
+                      margin: "0 0 6px 0",
+                      color: "var(--text-primary)",
+                    }}
+                  >
                     Ask a Research Question
                   </h3>
-                  <p style={{ fontSize: "13px", margin: 0, maxWidth: "340px", lineHeight: 1.5 }}>
-                    Inquire about methodologies, findings, model architectures, or empirical results. Every answer is grounded in your selected papers with verifiable citations.
+                  <p
+                    style={{
+                      fontSize: "13px",
+                      margin: 0,
+                      maxWidth: "340px",
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    Inquire about methodologies, findings, model architectures,
+                    or empirical results. Every answer is grounded in your
+                    selected papers with verifiable citations.
                   </p>
                 </div>
               ) : (
@@ -1077,13 +1576,20 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                     style={{
                       display: "flex",
                       flexDirection: "column",
-                      alignItems: msg.role === "user" ? "flex-end" : "flex-start",
+                      alignItems:
+                        msg.role === "user" ? "flex-end" : "flex-start",
                       gap: "6px",
                     }}
                   >
                     {/* Role Header */}
-                    <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>
-                      {msg.role === "user" ? "You" : "ResearchMind AI"} • {new Date(msg.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    <span
+                      style={{ fontSize: "11px", color: "var(--text-muted)" }}
+                    >
+                      {msg.role === "user" ? "You" : "ResearchMind AI"} •{" "}
+                      {new Date(msg.created_at).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
                     </span>
 
                     {/* Message Bubble */}
@@ -1095,15 +1601,31 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                         borderRadius: "var(--r-lg)",
                         fontSize: "13px",
                         lineHeight: 1.6,
-                        background: msg.role === "user" ? "var(--blue-action)" : "var(--surface)",
-                        color: msg.role === "user" ? "#ffffff" : "var(--text-primary)",
-                        border: msg.role === "user" ? "none" : "1px solid var(--hairline)",
+                        background:
+                          msg.role === "user"
+                            ? "var(--blue-action)"
+                            : "var(--surface)",
+                        color:
+                          msg.role === "user"
+                            ? "#ffffff"
+                            : "var(--text-primary)",
+                        border:
+                          msg.role === "user"
+                            ? "none"
+                            : "1px solid var(--hairline)",
                         boxShadow: "0 1px 3px rgba(0,0,0,0.04)",
                       }}
                     >
                       {/* Rewritten Query note if present */}
                       {msg.rewritten_query && (
-                        <div style={{ fontSize: "11px", color: "var(--text-muted)", marginBottom: "8px", fontStyle: "italic" }}>
+                        <div
+                          style={{
+                            fontSize: "11px",
+                            color: "var(--text-muted)",
+                            marginBottom: "8px",
+                            fontStyle: "italic",
+                          }}
+                        >
                           Expanded focus: "{msg.rewritten_query}"
                         </div>
                       )}
@@ -1126,11 +1648,46 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                           }}
                         >
                           <AlertCircle size={14} />
-                          <span>Honest Abstention: Evidence is insufficient in the selected sources.</span>
+                          <span>
+                            Honest Abstention: Evidence is insufficient in the
+                            selected sources.
+                          </span>
                         </div>
                       )}
 
-                      <div style={{ whiteSpace: "pre-wrap" }}>{msg.content}</div>
+                      <FormattedMessageContent
+                        content={msg.content}
+                        citations={msg.citations}
+                        activeCitationId={activeCitationId}
+                        onCitationClick={(cit) =>
+                          handleCitationClick(cit, Boolean(msg.is_abstention))
+                        }
+                        isUser={msg.role === "user"}
+                      />
+
+                      {msg.role === "assistant" && msg.verification_mode && (
+                        <div
+                          data-testid="verification-mode-badge"
+                          style={{
+                            marginTop: "8px",
+                            fontSize: "11px",
+                            color:
+                              msg.verification_mode === "heuristic_fallback" ||
+                              msg.verification_mode === "mixed"
+                                ? "var(--amber, #9a6700)"
+                                : "var(--text-secondary)",
+                            fontWeight: 500,
+                          }}
+                        >
+                          {msg.verification_mode === "nli+numeric"
+                            ? "Claim checks: Semantic NLI + numeric/polarity"
+                            : msg.verification_mode === "heuristic_fallback"
+                              ? "Claim checks: Heuristic fallback (not semantically verified)"
+                              : msg.verification_mode === "mixed"
+                                ? "Claim checks: Mixed NLI and heuristic fallback (partial semantic verification)"
+                                : "Claim checks: Not applicable (no claim verification ran)"}
+                        </div>
+                      )}
 
                       {/* Citations Row */}
                       {msg.citations && msg.citations.length > 0 && (
@@ -1144,30 +1701,74 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                             gap: "6px",
                           }}
                         >
-                          <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--text-secondary)" }}>
-                            Citations & Evidence Links:
+                          <span
+                            style={{
+                              fontSize: "11px",
+                              fontWeight: 600,
+                              color: msg.is_abstention
+                                ? "#b25000"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            {msg.is_abstention
+                              ? "Closest Retrieved Evidence (insufficient to answer):"
+                              : "Citations & Evidence Links:"}
                           </span>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                          <div
+                            style={{
+                              display: "flex",
+                              flexWrap: "wrap",
+                              gap: "6px",
+                            }}
+                          >
                             {msg.citations.map((c) => (
                               <button
                                 key={c.citation_id}
                                 type="button"
-                                onClick={() => handleCitationClick(c)}
+                                onClick={() =>
+                                  handleCitationClick(
+                                    c,
+                                    Boolean(msg.is_abstention),
+                                  )
+                                }
                                 style={{
                                   display: "inline-flex",
                                   alignItems: "center",
                                   gap: "4px",
                                   padding: "3px 8px",
                                   fontSize: "11px",
+                                  maxWidth: "100%",
+                                  textAlign: "left",
                                   borderRadius: "var(--r-sm)",
-                                  background: activeCitationId === c.citation_id ? "var(--blue-action)" : "var(--surface-soft)",
-                                  color: activeCitationId === c.citation_id ? "#ffffff" : "var(--blue-action)",
+                                  background:
+                                    activeCitationId === c.citation_id
+                                      ? "var(--blue-action)"
+                                      : "var(--surface-soft)",
+                                  color:
+                                    activeCitationId === c.citation_id
+                                      ? "#ffffff"
+                                      : "var(--blue-action)",
                                   border: "1px solid var(--hairline)",
                                   cursor: "pointer",
                                 }}
                               >
-                                <strong>{c.citation_id}</strong>
-                                <span>{c.paper_title || "Source"} (p.{c.page_number})</span>
+                                <strong style={{ flexShrink: 0 }}>
+                                  {c.citation_id}
+                                </strong>
+                                <span
+                                  style={{
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                    minWidth: 0,
+                                  }}
+                                >
+                                  {c.paper_title || "Source"} (p.{c.page_number}
+                                  {c.page_end && c.page_end > c.page_number
+                                    ? `–${c.page_end}`
+                                    : ""}
+                                  )
+                                </span>
                               </button>
                             ))}
                           </div>
@@ -1178,9 +1779,19 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                 ))
               )}
               {isSubmittingQuery && (
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "var(--text-secondary)", fontSize: "12px" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    color: "var(--text-secondary)",
+                    fontSize: "12px",
+                  }}
+                >
                   <RefreshCw size={14} className="animate-spin" />
-                  <span>Synthesizing grounded response with citation verification...</span>
+                  <span>
+                    Synthesizing grounded response with citation verification...
+                  </span>
                 </div>
               )}
             </div>
@@ -1198,8 +1809,19 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                 gap: "8px",
               }}
             >
-              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                <span style={{ fontSize: "11px", color: "var(--text-secondary)" }}>Depth Mode:</span>
+              <div
+                style={{
+                  display: "flex",
+                  gap: "8px",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                }}
+              >
+                <span
+                  style={{ fontSize: "11px", color: "var(--text-secondary)" }}
+                >
+                  Depth Mode:
+                </span>
                 {(["concise", "detailed", "comparison"] as const).map((m) => (
                   <button
                     key={m}
@@ -1210,8 +1832,14 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                       padding: "2px 8px",
                       borderRadius: "var(--r-sm)",
                       border: "1px solid var(--hairline)",
-                      background: assistantMode === m ? "var(--blue-surface)" : "var(--surface)",
-                      color: assistantMode === m ? "var(--blue-action)" : "var(--text-secondary)",
+                      background:
+                        assistantMode === m
+                          ? "var(--blue-surface)"
+                          : "var(--surface)",
+                      color:
+                        assistantMode === m
+                          ? "var(--blue-action)"
+                          : "var(--text-secondary)",
                       cursor: "pointer",
                       textTransform: "capitalize",
                     }}
@@ -1221,15 +1849,20 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                 ))}
               </div>
 
-              <div style={{ display: "flex", gap: "8px" }}>
+              <div style={{ display: "flex", gap: "8px", minWidth: 0 }}>
                 <input
                   type="text"
                   value={assistantQuery}
                   onChange={(e) => setAssistantQuery(e.target.value)}
                   placeholder="Ask a grounded question across selected papers..."
-                  disabled={isLoadingPapers || isSubmittingQuery || selectedPaperIds.length === 0}
+                  disabled={
+                    isLoadingPapers ||
+                    isSubmittingQuery ||
+                    selectedPaperIds.length === 0
+                  }
                   style={{
                     flex: 1,
+                    minWidth: 0,
                     padding: "10px 14px",
                     fontSize: "13px",
                     borderRadius: "var(--r-md)",
@@ -1242,7 +1875,12 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                 <Button
                   variant="blue"
                   type="submit"
-                  disabled={isLoadingPapers || isSubmittingQuery || !assistantQuery.trim() || selectedPaperIds.length === 0}
+                  disabled={
+                    isLoadingPapers ||
+                    isSubmittingQuery ||
+                    !assistantQuery.trim() ||
+                    selectedPaperIds.length === 0
+                  }
                 >
                   <Send size={15} />
                   <span>Ask</span>
@@ -1265,23 +1903,56 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
             border: "1px solid var(--hairline-strong, #d1d5db)",
           }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: "12px",
+            }}
+          >
             <div>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px" }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  marginBottom: "4px",
+                }}
+              >
                 <Layers size={18} color="var(--blue-action)" />
-                <h3 style={{ fontSize: "17px", fontWeight: 600, margin: 0, color: "var(--text-primary)" }}>
+                <h3
+                  style={{
+                    fontSize: "17px",
+                    fontWeight: 600,
+                    margin: 0,
+                    color: "var(--text-primary)",
+                  }}
+                >
                   Evidence Retrieval Inspection
                 </h3>
-                <Badge variant="info">Phase 6 Hybrid Engine</Badge>
+                <Badge variant="info">Hybrid search</Badge>
               </div>
-              <p style={{ fontSize: "13px", color: "var(--text-secondary)", margin: 0 }}>
-                Search across selected ready documents using dense embeddings (FAISS FlatIP), sparse keywords (BM25), or reciprocal-rank fusion.
+              <p
+                style={{
+                  fontSize: "13px",
+                  color: "var(--text-secondary)",
+                  margin: 0,
+                }}
+              >
+                Search across selected ready documents using dense embeddings
+                (FAISS FlatIP), sparse keywords (BM25), or reciprocal-rank
+                fusion.
               </p>
             </div>
           </div>
 
           {/* Query Input Bar */}
-          <form onSubmit={handleRetrievalSearch} style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+          <form
+            onSubmit={handleRetrievalSearch}
+            style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}
+          >
             <div style={{ flex: "1 1 300px", position: "relative" }}>
               <input
                 type="text"
@@ -1321,9 +1992,19 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
               <option value="sparse">Sparse Only (BM25)</option>
             </select>
 
-            <Button variant="blue" type="submit" disabled={isLoadingPapers || isSearchingRetrieval || selectedPaperIds.length === 0}>
+            <Button
+              variant="blue"
+              type="submit"
+              disabled={
+                isLoadingPapers ||
+                isSearchingRetrieval ||
+                selectedPaperIds.length === 0
+              }
+            >
               <Search size={16} />
-              <span>{isSearchingRetrieval ? "Searching..." : "Retrieve Evidence"}</span>
+              <span>
+                {isSearchingRetrieval ? "Searching..." : "Retrieve Evidence"}
+              </span>
             </Button>
           </form>
 
@@ -1368,16 +2049,23 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                   <strong>Mode:</strong> {diagnostics.mode.toUpperCase()}
                 </span>
                 <span>
-                  <strong>Candidates:</strong> {diagnostics.fused_count} passages (from {diagnostics.total_eligible_chunks} eligible chunks)
+                  <strong>Candidates:</strong> {diagnostics.fused_count}{" "}
+                  passages (from {diagnostics.total_eligible_chunks} eligible
+                  chunks)
                 </span>
                 <span>
                   <strong>Index Version:</strong> v{diagnostics.index_version}
                 </span>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <div
+                style={{ display: "flex", alignItems: "center", gap: "6px" }}
+              >
                 <Clock size={14} />
                 <span>
-                  Total: <strong>{diagnostics.timings.total_ms}ms</strong> (Dense: {diagnostics.timings.dense_ms}ms, Sparse: {diagnostics.timings.sparse_ms}ms, Fusion: {diagnostics.timings.fusion_ms}ms)
+                  Total: <strong>{diagnostics.timings.total_ms}ms</strong>{" "}
+                  (Dense: {diagnostics.timings.dense_ms}ms, Sparse:{" "}
+                  {diagnostics.timings.sparse_ms}ms, Fusion:{" "}
+                  {diagnostics.timings.fusion_ms}ms)
                 </span>
               </div>
             </div>
@@ -1385,17 +2073,35 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
 
           {/* Guidance Note */}
           {diagnostics && (
-            <p style={{ fontSize: "11px", color: "var(--text-tertiary, #8e8e93)", margin: "-8px 0 0 0", fontStyle: "italic" }}>
+            <p
+              style={{
+                fontSize: "11px",
+                color: "var(--text-tertiary, #8e8e93)",
+                margin: "-8px 0 0 0",
+                fontStyle: "italic",
+              }}
+            >
               Note: {diagnostics.score_explanation}
             </p>
           )}
 
           {/* Passages Results List */}
           {passages !== null && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            <div
+              style={{ display: "flex", flexDirection: "column", gap: "12px" }}
+            >
               {passages.length === 0 ? (
-                <div style={{ textAlign: "center", padding: "32px 0", color: "var(--text-secondary)" }}>
-                  <p style={{ margin: 0, fontSize: "14px" }}>No matching evidence passages found in the selected paper(s).</p>
+                <div
+                  style={{
+                    textAlign: "center",
+                    padding: "32px 0",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <p style={{ margin: 0, fontSize: "14px" }}>
+                    No matching evidence passages found in the selected
+                    paper(s).
+                  </p>
                 </div>
               ) : (
                 passages.map((p) => (
@@ -1412,23 +2118,64 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                       gap: "8px",
                     }}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                        <Badge variant="info">#{p.rank} · Score {p.score}</Badge>
-                        <Badge variant="neutral">{p.paper_title || "Paper"}</Badge>
-                        <span style={{ fontSize: "12px", color: "var(--text-secondary)", fontWeight: 500 }}>
-                          Section: {p.section} · p.{p.page_start}{p.page_end > p.page_start ? `–${p.page_end}` : ""}
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: "8px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                        }}
+                      >
+                        <Badge variant="info">
+                          #{p.rank} · Score {p.score}
+                        </Badge>
+                        <Badge variant="neutral">
+                          {p.paper_title || "Paper"}
+                        </Badge>
+                        <span
+                          style={{
+                            fontSize: "12px",
+                            color: "var(--text-secondary)",
+                            fontWeight: 500,
+                          }}
+                        >
+                          Section: {p.section} · p.{p.page_start}
+                          {p.page_end > p.page_start ? `–${p.page_end}` : ""}
                         </span>
                       </div>
 
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                        }}
+                      >
                         {p.dense_rank && (
-                          <span style={{ fontSize: "11px", color: "var(--text-tertiary, #8e8e93)" }}>
+                          <span
+                            style={{
+                              fontSize: "11px",
+                              color: "var(--text-tertiary, #8e8e93)",
+                            }}
+                          >
                             Dense #{p.dense_rank} ({p.dense_score})
                           </span>
                         )}
                         {p.sparse_rank && (
-                          <span style={{ fontSize: "11px", color: "var(--text-tertiary, #8e8e93)" }}>
+                          <span
+                            style={{
+                              fontSize: "11px",
+                              color: "var(--text-tertiary, #8e8e93)",
+                            }}
+                          >
                             Sparse #{p.sparse_rank} ({p.sparse_score})
                           </span>
                         )}
@@ -1436,7 +2183,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                           variant="soft"
                           size="sm"
                           onClick={() => {
-                            const found = readyPapers.find((item) => item.id === p.paper_id);
+                            const found = readyPapers.find(
+                              (item) => item.id === p.paper_id,
+                            );
                             if (found) handleOpenPdfModal(found, p.page_start);
                           }}
                         >
