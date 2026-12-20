@@ -93,12 +93,12 @@
 
 | Check / Command | Scope | Result | Exit Code |
 |---|---|---|---|
-| `powershell -ExecutionPolicy Bypass -File scripts/run_browser_suite.ps1 -RequireWeek6 -BackendPort 51435 -FrontendPort 51436 -TimeoutSeconds 30` | Full disposable live Chrome E2E (`J1-J9`, `R1-R7`, populated Assistant `1440/768/375px`, `is_abstention=False` gate, source-aware page/quote, true `(1, 2)` cross-page UI navigation with `[2]` pub-ref non-clickable & `[1]`/`[3]` evidence navigation, abstention closest-evidence banner) | **12/12 PASS** (`4m53s`) — [browser_verification_summary.json](../docs/browser_verification_summary.json) | `0` |
-| `.venv\Scripts\python.exe -m pytest tests/backend/test_browser_runner.py -q` | Browser acceptance validator & runner tests (including `allowed_publication_refs={"[2]"}` & missing `[3]` rejection) | **101 passed** (`115.30s`) | `0` |
-| `.venv\Scripts\python.exe -m pytest tests/backend/test_week4_assistant.py -q` | Post-citation-collision-fix assistant suite (including `[2]` pub-ref collision avoidance) | **38 passed** (`75.89s`) | `0` |
-| `.venv\Scripts\python.exe -m pytest -q` (prior full pass before `[2]` collision fix) | Full backend regression (opt-in `clean_install` deselected) | **405 passed, 2 deselected** (`210.66s`) | `0` |
-| `npm --prefix frontend test -- --run` | Frontend Vitest (current tree) | **8/8 files, 77/77 tests PASS** (`66.52s`) | `0` |
-| `npm --prefix frontend run typecheck` & `format:check` & `build` | `tsc --noEmit`, Prettier, `vite build` | **0 errors**, built cleanly (`10.39s`) | `0` |
+| `powershell -ExecutionPolicy Bypass -File scripts/run_browser_suite.ps1 -RequireWeek6 -BackendPort 51435 -FrontendPort 51436 -TimeoutSeconds 30` (earlier browser run on code baseline) | Full disposable live Chrome E2E (`J1-J9`, `R1-R7`, populated Assistant `1440/768/375px`, `is_abstention=False` gate, source-aware page/quote, true `(1, 2)` cross-page UI navigation with `[2]` pub-ref non-clickable & `[1]`/`[3]` evidence navigation, abstention closest-evidence banner) | **12/12 PASS** (`4m53s`) — [browser_verification_summary.json](../docs/browser_verification_summary.json) | `0` |
+| `.venv\Scripts\python.exe -m pytest -q` (final post-commit run on `be05b70`) | Full backend regression (opt-in `clean_install` deselected) | **407 passed, 2 deselected** (`429.11s`) | `0` |
+| `.venv\Scripts\python.exe -m pytest -q` (historical pre-collision/pre-commit pass) | Full backend regression (opt-in `clean_install` deselected) | **405 passed, 2 deselected** (`210.66s`) | `0` |
+| `npm --prefix frontend test -- --run` (final post-commit run on `be05b70`) | Frontend Vitest | **8/8 files, 77/77 tests PASS** (`45.33s`) | `0` |
+| `npm --prefix frontend run lint` & `typecheck` & `format:check` & `build` (final post-commit run on `be05b70`) | ESLint, `tsc --noEmit`, Prettier, `vite build` | **0 errors**, built cleanly (`6.15s`) | `0` |
+| `git diff --check` (final post-commit run on `be05b70`) | Whitespace & conflict-marker check | **Clean** | `0` |
 | `.venv\Scripts\python.exe -m scripts.prepare_models --verify-only` | Local pinned MiniLM + NLI model verification | **PASS** (MiniLM + `nli-deberta-v3-xsmall`) | `0` |
 | `.venv\Scripts\python.exe scripts/evaluate_nli_verifier.py` | 20-case labeled NLI+numeric benchmark (2026-12-07) | **90% acc, 100% prec, 0% false-support, 73.43 ms/case** — [nli_verifier_evaluation.json](../docs/nli_verifier_evaluation.json) | `0` |
 | `.venv\Scripts\python.exe -m pytest tests/backend/test_config.py tests/backend/test_week4_assistant.py -v` (prior focused run) | Config validation, NLI concurrency/settings, and hosted provider tests | **43 passed** | `0` |
