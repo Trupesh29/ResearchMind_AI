@@ -1881,59 +1881,59 @@ def run_week6_user_journeys_and_recoveries(
             "Stale probe paper was not displayed in Quality Center before deletion"
         )
 
-        # Delete paper via API while view is open
-        if set_expected_http_error_fn:
-            for m_err, ep_err in (
-                ("GET", f"/api/papers/{stale_paper_id}/status"),
-                ("GET", f"/api/papers/{stale_paper_id}/chunks"),
-                ("GET", f"/api/papers/{stale_paper_id}/sections"),
-                ("POST", f"/api/papers/{stale_paper_id}/reprocess"),
-            ):
-                set_expected_http_error_fn(True, m_err, ep_err)
-        del_res = page.request.delete(f"{target_backend}/api/papers/{stale_paper_id}")
-        assert del_res.status in (200, 204), f"Failed to delete probe paper: {del_res.status}"
-        missing_lookup = page.request.get(f"{target_backend}/api/papers/{stale_paper_id}")
-        assert missing_lookup.status == 404, f"Deleted stale paper lookup did not return 404: {missing_lookup.status}"
-
-        # Perform the paper-specific action and tie the visible error to its 404 response.
-        reprocess_btn = page.locator("button:has-text('Reprocess')").first
-        assert reprocess_btn.count() > 0 and reprocess_btn.is_visible(), (
-            "Stale probe's Reprocess action was not visible after deletion"
-        )
-        expected_reprocess_path = f"/api/papers/{stale_paper_id}/reprocess"
+        # Delete paper via API while view is open; keep expected-404 exemptions active until navigation away
         try:
+            if set_expected_http_error_fn:
+                for m_err, ep_err in (
+                    ("GET", f"/api/papers/{stale_paper_id}/status"),
+                    ("GET", f"/api/papers/{stale_paper_id}/chunks"),
+                    ("GET", f"/api/papers/{stale_paper_id}/sections"),
+                    ("POST", f"/api/papers/{stale_paper_id}/reprocess"),
+                ):
+                    set_expected_http_error_fn(True, m_err, ep_err)
+            del_res = page.request.delete(f"{target_backend}/api/papers/{stale_paper_id}")
+            assert del_res.status in (200, 204), f"Failed to delete probe paper: {del_res.status}"
+            missing_lookup = page.request.get(f"{target_backend}/api/papers/{stale_paper_id}")
+            assert missing_lookup.status == 404, f"Deleted stale paper lookup did not return 404: {missing_lookup.status}"
+
+            # Perform the paper-specific action and tie the visible error to its 404 response.
+            reprocess_btn = page.locator("button:has-text('Reprocess')").first
+            assert reprocess_btn.count() > 0 and reprocess_btn.is_visible(), (
+                "Stale probe's Reprocess action was not visible after deletion"
+            )
+            expected_reprocess_path = f"/api/papers/{stale_paper_id}/reprocess"
             with page.expect_response(
                 lambda r: r.request.method == "POST" and urlparse(r.url).path == expected_reprocess_path,
                 timeout=15000,
             ) as stale_action_info:
                 reprocess_btn.click()
+            stale_action_response = stale_action_info.value
+            assert stale_action_response.status == 404, (
+                f"Stale probe Reprocess action returned HTTP {stale_action_response.status}, expected 404"
+            )
+            stale_error_payload = stale_action_response.json()
+            missing_detail = None
+            if isinstance(stale_error_payload, dict):
+                missing_detail = stale_error_payload.get("detail")
+                if not missing_detail and isinstance(stale_error_payload.get("error"), dict):
+                    missing_detail = stale_error_payload["error"].get("message")
+            assert isinstance(missing_detail, str) and missing_detail.strip(), (
+                f"Stale probe Reprocess action returned no missing-resource message: {stale_error_payload}"
+            )
+            err_alert = page.locator("[role='alert']")
+            assert err_alert.count() > 0 and err_alert.first.is_visible(), (
+                "No visible action error alert rendered for the deleted stale probe"
+            )
+            assert missing_detail.casefold() in err_alert.first.inner_text().casefold(), (
+                f"Visible Reprocess error was not tied to the missing-resource response: {err_alert.first.inner_text()!r}"
+            )
+            page.screenshot(path=str(screenshots_dir / "recovery_06_stale_view_deletion_recovery.png"))
+            # Navigate away before clearing expected-404 exemptions so QualityCenter polling stops cleanly
+            page.goto(f"{base_url}/library", wait_until="domcontentloaded")
+            page.wait_for_timeout(300)
         finally:
             if set_expected_http_error_fn:
                 set_expected_http_error_fn(False)
-        stale_action_response = stale_action_info.value
-        assert stale_action_response.status == 404, (
-            f"Stale probe Reprocess action returned HTTP {stale_action_response.status}, expected 404"
-        )
-        stale_error_payload = stale_action_response.json()
-        missing_detail = None
-        if isinstance(stale_error_payload, dict):
-            missing_detail = stale_error_payload.get("detail")
-            if not missing_detail and isinstance(stale_error_payload.get("error"), dict):
-                missing_detail = stale_error_payload["error"].get("message")
-        assert isinstance(missing_detail, str) and missing_detail.strip(), (
-            f"Stale probe Reprocess action returned no missing-resource message: {stale_error_payload}"
-        )
-        err_alert = page.locator("[role='alert']")
-        assert err_alert.count() > 0 and err_alert.first.is_visible(), (
-            "No visible action error alert rendered for the deleted stale probe"
-        )
-        assert missing_detail.casefold() in err_alert.first.inner_text().casefold(), (
-            f"Visible Reprocess error was not tied to the missing-resource response: {err_alert.first.inner_text()!r}"
-        )
-        page.screenshot(path=str(screenshots_dir / "recovery_06_stale_view_deletion_recovery.png"))
-        # Navigate away before clearing expected-404 exemptions so QualityCenter polling stops cleanly
-        page.goto(f"{base_url}/library", wait_until="domcontentloaded")
-        page.wait_for_timeout(300)
 
         recovery_results["stale_view_recovery"] = True
         print("  [PASS] Stale/missing resource handled with honest error state instead of unhandled crash")

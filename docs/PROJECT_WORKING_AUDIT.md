@@ -1,7 +1,7 @@
 # ResearchMind AI — Working & Requirements Audit
 
-**Audit Date:** 2026-12-16 (final reconciliation; prior baseline 2026-12-07)
-**Audited HEAD:** `8600cfbc900e5c917080c81bfb84b119edbf5efb` (branch `manav`, `90` commits ahead of `origin/manav` at `a2f4517`) + uncommitted working-tree changes
+**Audit Date:** 2026-12-20 (audit on `manav` @ `d5b5c0a`; prior reconciliation 2026-12-16)
+**Audited HEAD:** `d5b5c0a` (`manav`, in sync with `origin/manav`) + `R4` expected-404 exemption race fix in `scripts/browser_acceptance_journeys.py`
 **Preserved Files:** `workflow.md` (`0f258edc364e0e096aedf4fcae34cab08a38a74b`), `test_pdf.pdf`, real `data/researchmind.db`, and frozen evaluation artifacts.
 
 ---
@@ -93,11 +93,11 @@
 
 | Check / Command | Scope | Result | Exit Code |
 |---|---|---|---|
-| `powershell -ExecutionPolicy Bypass -File scripts/run_browser_suite.ps1 -RequireWeek6 -BackendPort 18435 -FrontendPort 18436 -TimeoutSeconds 30` (fresh run after `Active [1]` badge fix; ports `51435`/`51535` were Windows-excluded) | Full disposable live Chrome E2E (`J1-J9`, `R1-R7`, populated Assistant `1440/768/375px`, `is_abstention=False` gate, source-aware page/quote, true `(1, 2)` cross-page UI navigation with `[2]` pub-ref non-clickable & `[1]`/`[3]` evidence navigation, abstention closest-evidence banner) | **12/12 PASS** (`3m51s`) — [browser_verification_summary.json](../docs/browser_verification_summary.json) | `0` |
-| `.venv\Scripts\python.exe -m pytest -q` (fresh run on `manav`) | Full backend regression (opt-in `clean_install` deselected) | **407 passed, 2 deselected** (`278.48s`) | `0` |
+| `powershell -ExecutionPolicy Bypass -File scripts/run_browser_suite.ps1 -RequireWeek6 -BackendPort 18435 -FrontendPort 18436 -TimeoutSeconds 30` (fresh run on `d5b5c0a` + `R4` fix; ports `51435`/`51535` were Windows-excluded) | Full disposable live Chrome E2E (`J1-J9`, `R1-R7`, populated Assistant `1440/768/375px`, `is_abstention=False` gate, source-aware page/quote, true `(1, 2)` cross-page UI navigation with `[2]` pub-ref non-clickable & `[1]`/`[3]` evidence navigation, abstention closest-evidence banner) | **12/12 PASS** (`4m25s`) — [browser_verification_summary.json](../docs/browser_verification_summary.json) | `0` |
+| `.venv\Scripts\python.exe -m pytest -q` (fresh run on `d5b5c0a` + `R4` fix) | Full backend regression (opt-in `clean_install` deselected) | **407 passed, 2 deselected** (`239.90s`) | `0` |
 | `.venv\Scripts\python.exe -m pytest -q` (historical pre-collision/pre-commit pass) | Full backend regression (opt-in `clean_install` deselected) | **405 passed, 2 deselected** (`210.66s`) | `0` |
-| `npm --prefix frontend test -- --run` (fresh run on `manav`) | Frontend Vitest | **8/8 files, 77/77 tests PASS** (`57.45s`) | `0` |
-| `npm --prefix frontend run lint` & `typecheck` & `format:check` & `build` (fresh run on `manav`) | ESLint, `tsc --noEmit`, Prettier, `vite build` | **0 errors**, built cleanly (`8.23s`) | `0` |
+| `npm --prefix frontend test -- --run` (fresh run on `d5b5c0a`) | Frontend Vitest | **8/8 files, 77/77 tests PASS** (`42.27s`) | `0` |
+| `npm --prefix frontend run lint` & `typecheck` & `format:check` & `build` (fresh run on `d5b5c0a`) | ESLint, `tsc --noEmit`, Prettier, `vite build` | **0 errors**, built cleanly (`8.18s`) | `0` |
 | `git diff --check` (fresh run on `manav`) | Whitespace & conflict-marker check | **Clean** | `0` |
 | `.gitattributes` (`frontend/src/**/*.{ts,tsx,css} text eol=lf`) + `git check-attr` + disposable `core.autocrlf=true` checkout | Reproducible LF checkout for `format:check` on Windows | `hasCRLF=False` on TS/TSX/CSS (`client.ts`, `ResearchAssistantPage.tsx`, `globals.css`); `format:check` **PASS** | `0` |
 | `.venv\Scripts\python.exe -m scripts.prepare_models --verify-only` | Local pinned MiniLM + NLI model verification | **PASS** (MiniLM + `nli-deberta-v3-xsmall`) | `0` |
