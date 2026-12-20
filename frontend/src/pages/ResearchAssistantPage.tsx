@@ -1206,7 +1206,12 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                     : "Select Paper"}
                 </span>
                 {activeCitationId && (
-                  <Badge variant="info">Active {activeCitationId}</Badge>
+                  <Badge
+                    variant="info"
+                    style={{ whiteSpace: "nowrap", flexShrink: 0 }}
+                  >
+                    Active {activeCitationId}
+                  </Badge>
                 )}
               </div>
 
