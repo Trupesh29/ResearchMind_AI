@@ -1873,7 +1873,11 @@ def run_week6_user_journeys_and_recoveries(
         assert "papers" in p_data and len(p_data["papers"]) > 0, f"No paper in upload batch: {p_data}"
         stale_paper_id = p_data["papers"][0]["id"]
 
-        # Open Quality Center view for this paper
+        # Open Quality Center view for this paper in its owning workspace
+        page.evaluate(
+            "(wsId) => window.localStorage.setItem('researchmind_selected_workspace_id', wsId)",
+            target_ws,
+        )
         page.goto(f"{base_url}/quality?paper={stale_paper_id}", wait_until="networkidle")
         stale_paper_view = page.locator("main strong:has-text('stale_view_probe.pdf')").first
         stale_paper_view.wait_for(state="visible", timeout=5000)
