@@ -25,7 +25,7 @@ router = APIRouter(prefix="/papers", tags=["Papers"])
 
 
 @router.post("", response_model=PaperUploadBatchResponse, status_code=status.HTTP_202_ACCEPTED)
-async def upload_papers(
+def upload_papers(
     workspace_id: str | None = Form(default=None, description="ID of target workspace"),
     workspace_id_query: str | None = Query(default=None, alias="workspace_id"),
     files: list[UploadFile] = File(..., description="One or more PDF files to upload"),
@@ -50,7 +50,7 @@ async def upload_papers(
         )
 
     try:
-        return await paper_service.process_paper_upload(
+        return paper_service.process_paper_upload(
             db=db,
             user_id=current_user.id,
             workspace_id=effective_ws_id,
@@ -60,7 +60,7 @@ async def upload_papers(
     finally:
         for upload_file in files:
             try:
-                await upload_file.close()
+                upload_file.file.close()
             except Exception:
                 pass
 

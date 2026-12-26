@@ -140,6 +140,8 @@ def test_start_local_script_dual_process_startup_and_forced_tree_teardown(tmp_pa
         str(b_port),
         "-FrontendPort",
         str(f_port),
+        "-LogDir",
+        str(tmp_path / "logs"),
     ]
 
     proc = subprocess.Popen(cmd, env=custom_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -169,6 +171,12 @@ def test_start_local_script_dual_process_startup_and_forced_tree_teardown(tmp_pa
         assert proc.poll() is None, "Launcher exited after servers became ready"
         with urllib.request.urlopen(f"http://127.0.0.1:{f_port}/api/ready", timeout=2.0) as proxied:
             assert proxied.status == 200, "Frontend proxy did not route to the selected backend port"
+
+        # R08: the servers run in hidden windows, so their output must reach log files
+        logs = {path.name: path.read_text(encoding="utf-8") for path in (tmp_path / "logs").iterdir()}
+        assert "Completed GET /api/ready" in logs[f"backend-{b_port}.log"]
+        assert "Uvicorn running" in logs[f"backend-{b_port}.err.log"]
+        assert "Worker" in logs[f"worker-{b_port}.err.log"]
     finally:
         # Forcefully terminate the launcher process tree via taskkill
         subprocess.run([TASKKILL, "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
@@ -330,6 +338,8 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[2])), http.server.SimpleHTTPRe
             str(backend_port),
             "-FrontendPort",
             str(frontend_port),
+            "-LogDir",
+            str(tmp_path / "logs"),
         ],
         env=custom_env,
         stdout=subprocess.PIPE,

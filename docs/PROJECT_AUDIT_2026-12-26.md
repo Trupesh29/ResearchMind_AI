@@ -197,3 +197,38 @@ Done after the audit, with the owner's approval. `npm audit` and an OSV check of
 | Frontend tests, `typecheck`, `lint`, production build | 104 passed; all exit 0 |
 | `ruff`, `prepare_models --verify-only`, `ml_smoke_check.py` | exit 0 |
 | Browser suite, `-RequireWeek6` | exit 0, no unexpected errors; the evidence files it overwrites were restored |
+
+## 10. Whole-project review, 2026-12-27
+
+A second review found defects that sections 2–9 had missed. The high and medium ones are fixed. Tests are in [test_review_regressions.py](../tests/backend/test_review_regressions.py) unless another file is named, and each was seen failing before its fix.
+
+| ID | Severity | Problem | Fix |
+|---|---|---|---|
+| R01 | High | Any question of four words or fewer borrowed the previous topic. "Who won Eurovision?" after a question about accuracy returned a cited answer. | Only questions that refer back borrow the topic. If a follow-up names its own subject, that subject must also appear in the evidence. |
+| R02 | High | A heading with its number and title on separate lines was missed: 69% of the DPR paper was labelled "abstract". | Both lines are read as one heading. A subsection with a neutral title takes its parent's section. |
+| R03 | Medium | "1975. Some results on…" in a bibliography became a "results" section, so references became searchable. | Years are not section numbers, and numbered entries no longer end the references. |
+| R04 | Medium | A dead worker's publication slot was never recovered if Windows gave its process ID to another program. | The slot also records the owner's start time. Slots written by older versions keep the old rule. |
+| R05 | Medium | An upload waiting for the database froze every request. | The upload route runs in a worker thread. |
+| R06 | Medium | The claim-check label vanished when the page reloaded a new conversation. | The label is saved with the message (migration `0014`). Test also in `assistant.test.tsx`. |
+| R07 | Medium | Sentences copied word for word were each checked by the model: 13 s for one answer, now 0.1 s. | Exact copies skip the model and are labelled "Quoted word for word from the paper". Anything reworded is still checked. |
+| R08 | Medium | The launcher discarded all backend and worker output. | Output goes to `logs/`. Test in `test_launcher_script.py`. |
+
+**After updating:**
+
+- Run migration `0014`. `start_local.ps1` does this by itself; `start_backend.ps1` does not.
+- Reprocess existing papers to give them the corrected sections.
+- Answers saved before this change show no claim-check label.
+
+**Existing tests changed:** the expected migration head is `0014`. In `test_week4_assistant.py`, one passage was lengthened so its claims are no longer exact copies, and one exact copy now expects `verbatim`.
+
+**Limits:** process start times are read only on Windows. Lettered appendices ("A Proofs") after the references are still treated as references.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| Backend tests, 3 shards | 487 passed (173 + 131 + 183), exit 0 |
+| Frontend tests, `typecheck`, `lint`, production build | 105 passed; all exit 0 |
+| `ruff check --select F821,F811,F841,E9` | passed |
+| Migration `0014` up, down and up again; models compared with the result | exit 0, 0 differences |
+| Browser suite, `-RequireWeek6` | exit 0; the evidence files it overwrites were restored |

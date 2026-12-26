@@ -313,7 +313,11 @@ export interface ResearchQueryRequest {
 }
 
 export type VerificationMode =
-  "nli+numeric" | "heuristic_fallback" | "mixed" | "not_applicable";
+  | "verbatim"
+  | "nli+numeric"
+  | "heuristic_fallback"
+  | "mixed"
+  | "not_applicable";
 
 export interface ResearchAssistantResponse {
   conversation_id: string;
@@ -338,6 +342,7 @@ export interface MessageResponse {
   role: "user" | "assistant" | "system";
   content: string;
   is_abstention: boolean;
+  verification_mode?: VerificationMode | null;
   citations: CitationItem[];
   selected_paper_ids: string[];
   created_at: string;

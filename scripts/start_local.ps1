@@ -8,7 +8,8 @@ param (
     [ValidateSet("single-thread", "custom")]
     [string]$CpuProfile = "single-thread",
     [ValidateSet("cache_first", "offline", "online")]
-    [string]$ModelAssetMode = "cache_first"
+    [string]$ModelAssetMode = "cache_first",
+    [string]$LogDir = (Join-Path $PSScriptRoot "..\logs")
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,6 +20,7 @@ $prevOmp = [Environment]::GetEnvironmentVariable("OMP_NUM_THREADS", "Process")
 $prevAssetMode = [Environment]::GetEnvironmentVariable("MODEL_ASSET_MODE", "Process")
 $prevHfOffline = [Environment]::GetEnvironmentVariable("HF_HUB_OFFLINE", "Process")
 $prevTrOffline = [Environment]::GetEnvironmentVariable("TRANSFORMERS_OFFLINE", "Process")
+$prevIoEncoding = [Environment]::GetEnvironmentVariable("PYTHONIOENCODING", "Process")
 $prevBackendUrl = [Environment]::GetEnvironmentVariable("VITE_BACKEND_URL", "Process")
 $exitCode = 0
 
@@ -118,6 +120,16 @@ function Stop-OwnedProcessTree([int]$RootPid, [int[]]$TrackedPids) {
     return $failed
 }
 
+# The servers run in hidden windows, so their output goes to log files. Each start replaces the last log.
+function Start-LoggedPython([string]$Name, [string[]]$Arguments) {
+    $log = Join-Path $LogDir "$Name-$BackendPort"
+    $process = Start-Process -FilePath $pythonExe -ArgumentList $Arguments `
+        -WorkingDirectory $ProjectRoot -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput "$log.log" -RedirectStandardError "$log.err.log"
+    $null = $process.Handle # without this, Windows PowerShell reports no ExitCode for redirected processes
+    return $process
+}
+
 function Test-PortAvailable ([string]$Address, [int]$Port) {
     $tcp = New-Object System.Net.Sockets.TcpClient
     try {
@@ -210,11 +222,13 @@ try {
 
     # Processing jobs require the standalone worker as well as the HTTP API.
     if (-not $FrontendOnly) {
-        $workerProc = Start-Process -FilePath $pythonExe `
-            -ArgumentList "-m", "worker.main" `
-            -WorkingDirectory $ProjectRoot -WindowStyle Hidden -PassThru
+        New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+        $LogDir = (Resolve-Path $LogDir).Path
+        $env:PYTHONIOENCODING = "utf-8"
+        Write-Host "Server and worker logs: $LogDir" -ForegroundColor DarkCyan
+        $workerProc = Start-LoggedPython "worker" @("-m", "worker.main")
         Start-Sleep -Milliseconds 800
-        if ($workerProc.HasExited) { throw "Processing worker failed to start." }
+        if ($workerProc.HasExited) { throw "Processing worker failed to start. See the logs in $LogDir." }
     }
 
     # Launch Servers
@@ -233,14 +247,11 @@ try {
             exit 1
         }
         Write-Host "[2/2] Launching Backend only on http://${HostAddress}:${BackendPort}..." -ForegroundColor Cyan
-        $backendProc = Start-Process -FilePath $pythonExe `
-            -ArgumentList "-m", "uvicorn", "backend.app.main:app", "--host", $HostAddress, "--port", "$BackendPort", "--reload" `
-            -WorkingDirectory $ProjectRoot `
-            -WindowStyle Hidden -PassThru
+        $backendProc = Start-LoggedPython "backend" @("-m", "uvicorn", "backend.app.main:app", "--host", $HostAddress, "--port", "$BackendPort", "--reload")
 
         Start-Sleep -Milliseconds 800
         if ($backendProc.HasExited) {
-            Write-Error "Backend process failed to start (exit code $($backendProc.ExitCode))."
+            Write-Error "Backend process failed to start (exit code $($backendProc.ExitCode)). See the logs in $LogDir."
             exit 1
         }
 
@@ -256,14 +267,11 @@ try {
         }
     } else {
         Write-Host "[2/3] Starting FastAPI Backend on http://${HostAddress}:${BackendPort}..." -ForegroundColor Green
-        $backendProc = Start-Process -FilePath $pythonExe `
-            -ArgumentList "-m", "uvicorn", "backend.app.main:app", "--host", $HostAddress, "--port", "$BackendPort" `
-            -WorkingDirectory $ProjectRoot `
-            -WindowStyle Hidden -PassThru
+        $backendProc = Start-LoggedPython "backend" @("-m", "uvicorn", "backend.app.main:app", "--host", $HostAddress, "--port", "$BackendPort")
 
         Start-Sleep -Milliseconds 800
         if ($backendProc.HasExited) {
-            Write-Error "Backend process failed to start (exit code $($backendProc.ExitCode))."
+            Write-Error "Backend process failed to start (exit code $($backendProc.ExitCode)). See the logs in $LogDir."
             exit 1
         }
 
@@ -350,6 +358,7 @@ try {
     [Environment]::SetEnvironmentVariable("MODEL_ASSET_MODE", $prevAssetMode, "Process")
     [Environment]::SetEnvironmentVariable("HF_HUB_OFFLINE", $prevHfOffline, "Process")
     [Environment]::SetEnvironmentVariable("TRANSFORMERS_OFFLINE", $prevTrOffline, "Process")
+    [Environment]::SetEnvironmentVariable("PYTHONIOENCODING", $prevIoEncoding, "Process")
     [Environment]::SetEnvironmentVariable("VITE_BACKEND_URL", $prevBackendUrl, "Process")
     Pop-Location
 }
