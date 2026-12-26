@@ -107,6 +107,38 @@ def _is_pid_alive(pid: int) -> bool:
             return False
 
 
+def _process_started_at(pid: int) -> float | None:
+    """Return the start time (Unix seconds) of a running Windows process, or None when it is not known."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.windll.kernel32
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return None
+    try:
+        created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+        if not kernel32.GetProcessTimes(
+            handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)
+        ):
+            return None
+        # FILETIME counts 100 ns ticks since 1601-01-01; Unix time starts 11644473600 seconds later
+        return ((created.dwHighDateTime << 32) + created.dwLowDateTime) / 1e7 - 11644473600
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _is_slot_owner_alive(pid: int, recorded_start: float | None) -> bool:
+    """A live process with another start time than the recorded one only reuses the dead owner's PID."""
+    if not _is_pid_alive(pid):
+        return False
+    started_at = _process_started_at(pid)
+    return recorded_start is None or started_at is None or started_at == recorded_start
+
+
 def verify_publication_slot_ownership(
     workspace_id: str,
     ws_dir: Path,
@@ -257,6 +289,7 @@ def acquire_workspace_publication_slot(
                     "owner_id": owner_id,
                     "owner_token": owner_token,
                     "pid": os.getpid(),
+                    "pid_started_at": _process_started_at(os.getpid()),
                     "acquired_at": time.time(),
                     "heartbeat_at": time.time(),
                     "heartbeat_ttl": heartbeat_ttl,
@@ -300,10 +333,11 @@ def acquire_workspace_publication_slot(
 
                         # P5-F8 / P5-F11 Takeover Failsafe:
                         # 1. If PID is present and definitely alive, NEVER take over, even if heartbeat paused.
-                        # 2. Defensible dead owner evidence: PID confirmed dead AND heartbeat exceeded TTL.
-                        if pid and _is_pid_alive(pid):
+                        # 2. Defensible dead owner evidence: PID confirmed dead, or now used by a process
+                        #    with a different start time, AND heartbeat exceeded TTL.
+                        if pid and _is_slot_owner_alive(pid, data.get("pid_started_at")):
                             is_stale = False
-                        elif pid and not _is_pid_alive(pid) and (time.time() - hb) > ttl:
+                        elif pid and (time.time() - hb) > ttl:
                             is_stale = True
                         else:
                             is_stale = False

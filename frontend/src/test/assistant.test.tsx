@@ -365,6 +365,73 @@ describe("ResearchAssistantPage Split Workspace & Grounded Chat", () => {
     });
   });
 
+  it("keeps the claim-check label after the new conversation reloads", async () => {
+    const answer = "Attention replaces recurrence [1].";
+    vi.spyOn(client.assistantApi, "query").mockResolvedValue({
+      conversation_id: "conv-new",
+      message_id: "msg-a",
+      query: "Q1",
+      answer,
+      is_abstention: false,
+      verification_mode: "verbatim",
+      citations: [],
+      retrieved_passages: [],
+      timings: { retrieval_ms: 10, generation_ms: 20, total_ms: 30 },
+    });
+    const saved = {
+      conversation_id: "conv-new",
+      is_abstention: false,
+      citations: [],
+      selected_paper_ids: ["paper-1"],
+      created_at: "2026-10-16T10:00:00Z",
+    };
+    const reload = vi
+      .spyOn(client.assistantApi, "getConversation")
+      .mockResolvedValue({
+        id: "conv-new",
+        workspace_id: "ws-test-1",
+        title: "Q1",
+        messages: [
+          {
+            ...saved,
+            id: "msg-q",
+            role: "user",
+            content: "Q1 as saved",
+            verification_mode: null,
+          },
+          {
+            ...saved,
+            id: "msg-a",
+            role: "assistant",
+            content: answer,
+            verification_mode: "verbatim",
+          },
+        ],
+        created_at: "2026-10-16T10:00:00Z",
+        updated_at: "2026-10-16T10:00:00Z",
+      });
+
+    render(<ResearchAssistantPage onNavigate={onNavigateMock} />);
+    await waitFor(() =>
+      expect(
+        screen.getAllByText(/Attention Is All You Need/i).length,
+      ).toBeGreaterThan(0),
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText(
+        /Ask a grounded question across selected papers/i,
+      ),
+      { target: { value: "Q1" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Ask/i }));
+
+    expect(await screen.findByText("Q1 as saved")).toBeInTheDocument();
+    expect(reload).toHaveBeenCalledWith("conv-new");
+    expect(
+      screen.getByText(/Claim checks: Quoted word for word from the paper/i),
+    ).toBeInTheDocument();
+  });
+
   it("formats markdown-lite assistant messages safely and links inline citations to evidence", async () => {
     vi.spyOn(client.assistantApi, "query").mockResolvedValue({
       conversation_id: "conv-fmt",

@@ -1,0 +1,235 @@
+"""Regression tests for the whole-project review (docs/PROJECT_AUDIT_2026-12-26.md, section 10)."""
+
+import asyncio
+import json
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+
+import fitz
+import httpx
+import pytest
+
+from backend.app.core.config import Settings
+from backend.app.db.models import Message
+from backend.app.main import app
+from backend.app.schemas.retrieval import RetrievalPassage
+from backend.app.services import nli_verifier
+from backend.app.services.assistant_service import AssistantService
+from backend.app.services.index_service import acquire_workspace_publication_slot
+from backend.app.services.sectioning_service import identify_heading, section_pages
+from tests.backend.test_audit_regressions import _ask, _seed, soft_client  # noqa: F401
+
+# --- R01: follow-up questions ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["Who won Eurovision?", "What is photosynthesis?", "And who won Eurovision?", "What about photosynthesis?"],
+)
+def test_r01_unrelated_question_abstains_inside_a_conversation(soft_client, db_session, question):  # noqa: F811
+    ws_id, paper_ids = _seed(db_session, count=1)
+    first = _ask(soft_client, ws_id, paper_ids, "What accuracy do attention mechanisms reach?").json()
+    assert first["is_abstention"] is False
+
+    reply = _ask(soft_client, ws_id, paper_ids, question, conversation_id=first["conversation_id"]).json()
+
+    assert reply["is_abstention"] is True
+    assert f'"{question}"' in reply["answer"]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How fast is it?",
+        "Why?",
+        "Can you explain that in more detail?",
+        "and the learning rate?",
+        "What about the second dataset?",
+    ],
+)
+def test_r01_real_follow_ups_keep_the_previous_topic(question):
+    history = [Message(role="user", content="How does dropout affect translation quality?")]
+    assert "dropout" in AssistantService.rewrite_query(question, history)
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["Which optimizer was used?", "What does this paper conclude about cost?", "Precision and recall of BERT models?"],
+)
+def test_r01_standalone_questions_are_not_rewritten(question):
+    history = [Message(role="user", content="How does dropout affect translation quality?")]
+    assert AssistantService.rewrite_query(question, history) == question
+
+
+# --- R02 / R03: section headings -------------------------------------------------------------------
+
+
+def _page(*texts):
+    blocks = [{"id": f"b{i}", "bbox": [50, 200, 500, 240], "text": text} for i, text in enumerate(texts)]
+    return [{"page_number": 1, "height": 792.0, "blocks": blocks}]
+
+
+@pytest.mark.parametrize(
+    "text, section",
+    [
+        ("1\nIntroduction", "introduction"),
+        ("7\nRelated Work", "related_work"),
+        ("5\nExperiments: Passage Retrieval", "results"),
+        ("3\nDense Passage Retriever (DPR)", "unknown"),
+        ("3.1\nOverview", "unknown"),
+    ],
+)
+def test_r02_number_and_title_on_separate_lines_is_a_heading(text, section):
+    assert identify_heading(text)[:2] == (True, section)
+
+
+@pytest.mark.parametrize("text", ["64\n44", "1.0\nTraining loss", "186\n1,941", "1\nWe use the public release."])
+def test_r02_table_cells_axis_labels_and_footnotes_are_not_headings(text):
+    assert identify_heading(text)[0] is False
+
+
+def test_r02_subsections_belong_to_their_parent_section():
+    sections = section_pages(
+        _page("4\nExperiments", "Setup text.", "4.1\nBaselines", "Baseline text.", "4.1.1\nTuning", "Tuning text.",
+              "5\nData", "Data text.", "5.1\nSources", "Source text.")
+    )
+    assert [s.section for s in sections] == ["results", "results", "results", "unknown", "unknown"]
+
+
+@pytest.mark.parametrize("entry", ["1975. Some results on the function and quality of", "12. A model of attention"])
+def test_r03_numbered_or_dated_entries_stay_in_the_references(entry):
+    sections = section_pages(_page("References", "Smith, J. 2019. Title.", entry, "Jones, K. 2020. Title."))
+    assert [s.section for s in sections] == ["references"]
+    assert "Jones" in sections[0].text
+
+
+def test_r03_a_year_is_not_a_section_number():
+    assert identify_heading("1975. Some results on the function and quality of")[0] is False
+
+
+# --- R04: publication slot -------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Process start times are only read on Windows")
+def test_r04_slot_of_a_dead_owner_is_recovered_after_its_pid_is_reused(tmp_path):
+    slot = tmp_path / ".publication_slot"
+    with acquire_workspace_publication_slot("r04", tmp_path, owner_id="crashed"):
+        meta = json.loads((slot / "slot_meta.json").read_text())
+    unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        # What a crash leaves behind, once Windows has given the owner's PID to another program
+        slot.mkdir()
+        meta.update(pid=unrelated.pid, heartbeat_at=time.time() - 3600)
+        (slot / "slot_meta.json").write_text(json.dumps(meta))
+        with acquire_workspace_publication_slot("r04", tmp_path, owner_id="new", timeout=3.0) as info:
+            assert info["owner_id"] == "new"
+    finally:
+        unrelated.kill()
+        unrelated.wait()
+
+
+# --- R05: uploads ----------------------------------------------------------------------------------
+
+
+def test_r05_upload_waiting_for_the_database_does_not_freeze_the_server(db_session, isolated_env):
+    ws_id, _ = _seed(db_session, count=1, publish=False)
+    with fitz.open() as doc:
+        doc.new_page().insert_text((72, 72), "upload test")
+        pdf = doc.tobytes()
+
+    writer = sqlite3.connect(
+        isolated_env["data_dir"] / "test.db", isolation_level=None, check_same_thread=False
+    )
+    writer.execute("BEGIN IMMEDIATE")
+    release = threading.Timer(2.0, writer.execute, args=("ROLLBACK",))
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            upload = asyncio.create_task(
+                client.post(
+                    "/api/papers",
+                    data={"workspace_id": ws_id},
+                    files=[("files", ("paper.pdf", pdf, "application/pdf"))],
+                )
+            )
+            slowest = 0.0
+            while not upload.done():
+                started = time.perf_counter()
+                await client.get("/health")
+                await asyncio.sleep(0.02)
+                slowest = max(slowest, time.perf_counter() - started)
+            return (await upload), slowest
+
+    release.start()
+    try:
+        response, slowest = asyncio.run(scenario())
+    finally:
+        release.join()
+        writer.close()
+
+    assert response.status_code == 202
+    assert len(response.json()["papers"]) == 1
+    assert slowest < 1.0
+
+
+# --- R06: claim-check label ------------------------------------------------------------------------
+
+
+def test_r06_saved_conversation_keeps_the_claim_check_label(soft_client, db_session):  # noqa: F811
+    ws_id, paper_ids = _seed(db_session, count=1)
+    reply = _ask(soft_client, ws_id, paper_ids).json()
+
+    detail = soft_client.get(f"/api/research/conversations/{reply['conversation_id']}").json()
+
+    question, answer = detail["messages"]
+    assert question["verification_mode"] is None
+    assert answer["verification_mode"] == reply["verification_mode"]
+
+
+# --- R07: exact copies -----------------------------------------------------------------------------
+
+SENTENCES = "Sparse attention reduces memory usage by 40%. Training takes 12 hours on one device."
+
+
+def _claim_check(monkeypatch, answer, title="Sparse Study"):
+    """Return (citations, mode, sentence pairs sent to the model) for an answer about SENTENCES."""
+    pairs_seen = []
+
+    def score(pairs, settings_obj=None):
+        pairs_seen.extend(pairs)
+        return [{"entailment": 0.99, "contradiction": 0.0, "neutral": 0.01} for _ in pairs]
+
+    monkeypatch.setattr(nli_verifier, "is_nli_verifier_available", lambda settings_obj=None: True)
+    monkeypatch.setattr(nli_verifier, "score_claim_pairs", score)
+    passage = RetrievalPassage(
+        chunk_id="c1", paper_id="p1", paper_title=title, page_number=1, section_title="Results",
+        text=SENTENCES, score=0.9,
+    )
+    _, citations, mode = AssistantService.verify_and_extract_citations_with_metadata(
+        answer, [passage], settings=Settings(_env_file=None)
+    )
+    return citations, mode, pairs_seen
+
+
+@pytest.mark.parametrize("prefix", ["", "Sparse Study: "])
+def test_r07_word_for_word_sentence_skips_the_model(monkeypatch, prefix):
+    citations, mode, pairs = _claim_check(monkeypatch, f"{prefix}Sparse attention reduces memory usage by 40% [1].")
+    assert citations[0].exact_quote == "Sparse attention reduces memory usage by 40%."
+    assert mode == "verbatim"
+    assert pairs == []
+
+
+def test_r07_reworded_sentence_is_still_checked_by_the_model(monkeypatch):
+    citations, mode, pairs = _claim_check(monkeypatch, "Memory usage falls by 40% with sparse attention [1].")
+    assert pairs
+    assert mode == "nli+numeric"
+
+
+def test_r07_changed_number_is_still_rejected(monkeypatch):
+    citations, _, pairs = _claim_check(monkeypatch, "Sparse attention reduces memory usage by 90% [1].")
+    assert pairs
+    assert citations == []

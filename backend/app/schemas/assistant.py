@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field, model_validator
 
 from backend.app.schemas.retrieval import MAX_QUERY_LENGTH, MAX_SELECTED_PAPERS, RetrievalPassage
 
+VerificationMode = Literal["verbatim", "nli+numeric", "heuristic_fallback", "mixed", "not_applicable"]
+
 
 class CitationItem(BaseModel):
     citation_id: str = Field(description="Display citation tag, e.g. [1]")
@@ -63,7 +65,7 @@ class ResearchAssistantResponse(BaseModel):
         default=False,
         description="True if the assistant honestly abstained due to insufficient evidence",
     )
-    verification_mode: Literal["nli+numeric", "heuristic_fallback", "mixed", "not_applicable"] = Field(
+    verification_mode: VerificationMode = Field(
         default="not_applicable",
         description="Claim-support verification path actually executed for this response.",
     )
@@ -80,6 +82,9 @@ class MessageResponse(BaseModel):
     role: str
     content: str
     is_abstention: bool = False
+    verification_mode: Optional[VerificationMode] = Field(
+        default=None, description="Empty for questions and for answers saved before this was stored"
+    )
     citations: List[CitationItem] = Field(default_factory=list)
     selected_paper_ids: List[str] = Field(default_factory=list)
     created_at: str

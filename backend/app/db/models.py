@@ -442,6 +442,7 @@ class Message(Base):
     retrieved_passages_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     citations_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_abstention: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    verification_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[str] = mapped_column(String(32), default=utcnow_iso, nullable=False)
 
     __table_args__ = (

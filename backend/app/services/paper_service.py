@@ -79,7 +79,7 @@ def get_paper_or_404(db: Session, user_id: str, paper_id: str) -> Paper:
     return paper
 
 
-async def process_paper_upload(
+def process_paper_upload(
     db: Session,
     user_id: str,
     workspace_id: str,
@@ -121,7 +121,7 @@ async def process_paper_upload(
             total_bytes = 0
             magic_bytes = b""
 
-            while chunk := await upload.read(STREAM_CHUNK_SIZE):
+            while chunk := upload.file.read(STREAM_CHUNK_SIZE):
                 total_bytes += len(chunk)
                 if len(magic_bytes) < 5:
                     magic_bytes += chunk[: 5 - len(magic_bytes)]
@@ -324,7 +324,7 @@ async def process_paper_upload(
         finally:
             # Clean temporary file if still exists
             temp_path.unlink(missing_ok=True)
-            await upload.close()
+            upload.file.close()
 
     return PaperUploadBatchResponse(
         papers=success_items,

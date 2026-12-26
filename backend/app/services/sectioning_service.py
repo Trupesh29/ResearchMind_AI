@@ -68,6 +68,10 @@ SECTION_PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^(?:appendix(?:\s+[A-Z0-9]+)?)(?:\s*[:\-])?$", re.IGNORECASE), "appendix"),
 ]
 
+# At most two digits per level, so years ("1975.") and axis values ("1.0") are not section numbers
+SECTION_NUMBER = r"\d{1,2}(?:\.[1-9]\d?)*"
+SPLIT_NUMBER_PATTERN = re.compile(rf"^({SECTION_NUMBER}\.?)[ \t]*\n\s*(?=[A-Z])")
+
 PAGE_NUMBER_PATTERN = re.compile(r"^(?:page\s+)?-?\s*\d+\s*-?(?:\s+of\s+\d+)?$", re.IGNORECASE)
 
 
@@ -145,8 +149,12 @@ def identify_heading(text: str) -> tuple[bool, str, str]:
     if not cleaned or len(cleaned) > 100:
         return False, "unknown", ""
 
+    # Many PDFs put the number and the title on separate lines ("1\nIntroduction")
+    split_number = SPLIT_NUMBER_PATTERN.match(cleaned)
+    joined = f"{split_number.group(1)} {cleaned[split_number.end():]}" if split_number else cleaned
+
     # Don't treat sentences ending with full stop or multiple lines as headings
-    lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
+    lines = [line.strip() for line in joined.splitlines() if line.strip()]
     if len(lines) > 2:
         return False, "unknown", ""
 
@@ -159,7 +167,9 @@ def identify_heading(text: str) -> tuple[bool, str, str]:
             return True, canonical, cleaned
 
     # Check for general numbered heading: e.g. "1. Problem Formulation" or "3. Model Architecture"
-    numbered_match = re.match(r"^(\d+(?:\.\d+)*)\.?\s+([A-Za-z0-9\s\-_/]{3,60})$", first_line)
+    # A number on a line of its own already marks a heading, so its title may hold punctuation.
+    title_pattern = r"[A-Z].{2,59}(?<![.,;:])" if split_number else r"[A-Za-z0-9\s\-_/]{3,60}"
+    numbered_match = re.match(rf"^({SECTION_NUMBER})\.?\s+({title_pattern})$", first_line)
     if numbered_match:
         title = numbered_match.group(2).lower()
         if "experiment" in title or "result" in title or "evaluat" in title:
@@ -201,6 +211,7 @@ def section_pages(pages_data: list[dict[str, Any]]) -> list[SectionResult]:
     current_page_end: int | None = None
 
     sections: list[SectionResult] = []
+    section_by_number: dict[str, str] = {}
 
     def flush_current():
         nonlocal current_section, current_heading, current_blocks, current_items
@@ -272,6 +283,15 @@ def section_pages(pages_data: list[dict[str, Any]]) -> list[SectionResult]:
 
             # Check if this block is a section heading
             is_heading, detected_section, heading_text = identify_heading(raw_b_text)
+            number_match = re.match(SECTION_NUMBER, heading_text)
+            if number_match and current_section == "references":
+                is_heading = False  # a numbered entry of the bibliography
+            elif number_match:
+                number = number_match.group(0)
+                if detected_section == "unknown" and "." in number:
+                    # "3.1 Overview" belongs to whatever section 3 is
+                    detected_section = section_by_number.get(number.rpartition(".")[0], "unknown")
+                section_by_number[number] = detected_section
 
             if is_heading:
                 # Flush previous section

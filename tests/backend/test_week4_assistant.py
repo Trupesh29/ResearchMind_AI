@@ -995,7 +995,8 @@ def test_verification_mode_enabled_disabled_mixed_unavailable_and_abstention(mon
         paper_title="Verification Study",
         page_number=1,
         section_title="Results",
-        text="Sparse attention reduces memory usage by 40%.",
+        # Longer than the claims below: an exact copy would skip the checks this test covers
+        text="Sparse attention reduces memory usage by 40% on long sequences.",
         score=0.95,
     )
 
@@ -1491,7 +1492,7 @@ def test_cross_page_chunk_resolves_actual_supporting_page():
         [passage],
         settings=no_nli,
     )
-    assert mode == "heuristic_fallback"
+    assert mode == "verbatim"
     assert len(citations) == 1
     assert citations[0].page_number == 2
     assert "Sparse attention reduces memory usage" in cleaned

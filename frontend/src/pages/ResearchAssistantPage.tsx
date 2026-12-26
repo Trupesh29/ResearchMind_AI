@@ -279,6 +279,16 @@ const FormattedMessageContent: React.FC<{
   );
 };
 
+const CLAIM_CHECK_LABELS: Record<VerificationMode, string> = {
+  verbatim: "Claim checks: Quoted word for word from the paper",
+  "nli+numeric": "Claim checks: Semantic NLI + numeric/polarity",
+  heuristic_fallback:
+    "Claim checks: Heuristic fallback (not semantically verified)",
+  mixed:
+    "Claim checks: Mixed NLI and heuristic fallback (partial semantic verification)",
+  not_applicable: "Claim checks: Not applicable (no claim verification ran)",
+};
+
 const SAVED_CONVERSATION_KEY = "researchmind_assistant_conv:";
 
 const readSavedConversation = (workspaceId: string): string | null => {
@@ -521,6 +531,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
           role: m.role as "user" | "assistant",
           content: m.content,
           is_abstention: m.is_abstention,
+          verification_mode: m.verification_mode ?? undefined,
           citations: m.citations,
           created_at: m.created_at,
         }));
@@ -1815,13 +1826,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                             fontWeight: 500,
                           }}
                         >
-                          {msg.verification_mode === "nli+numeric"
-                            ? "Claim checks: Semantic NLI + numeric/polarity"
-                            : msg.verification_mode === "heuristic_fallback"
-                              ? "Claim checks: Heuristic fallback (not semantically verified)"
-                              : msg.verification_mode === "mixed"
-                                ? "Claim checks: Mixed NLI and heuristic fallback (partial semantic verification)"
-                                : "Claim checks: Not applicable (no claim verification ran)"}
+                          {CLAIM_CHECK_LABELS[msg.verification_mode]}
                         </div>
                       )}
 

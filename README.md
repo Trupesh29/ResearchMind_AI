@@ -101,6 +101,8 @@ cd ..
 powershell -ExecutionPolicy Bypass -File scripts/start_local.ps1
 ```
 
+The launcher applies pending database migrations. It writes the backend and worker output to `logs/` (change it with `-LogDir`), and each start replaces the logs of the previous one.
+
 ---
 
 ## Verification Commands
