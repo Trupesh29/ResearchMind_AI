@@ -1,7 +1,7 @@
 # ResearchMind AI — Working & Requirements Audit
 
-**Audit Date:** 2026-12-20 (audit on `manav` @ `d5b5c0a`; prior reconciliation 2026-12-16)
-**Audited HEAD:** `d5b5c0a` (`manav`, in sync with `origin/manav`) + `R4` expected-404 exemption race fix in `scripts/browser_acceptance_journeys.py`
+**Audit Date:** 2026-12-26 (pre-publication audit on `manav`, base `663ae16`; prior real-user acceptance audit 2026-12-20)
+**Audited HEAD:** `663ae16` (`manav`, in sync with `origin/manav`) + real-user audit fixes (`evaluate_abstention_need` whole-word/coverage guard, Assistant `sessionStorage`/`localStorage` conversation reload persistence, Explorer ready-first paper ordering & Overview copy, `routes.test.tsx` heading assertion, and `R4` workspace alignment in `browser_acceptance_journeys.py`) + the 2026-12-26 fixes listed in section 4a
 **Preserved Files:** `workflow.md` (`0f258edc364e0e096aedf4fcae34cab08a38a74b`), `test_pdf.pdf`, real `data/researchmind.db`, and frozen evaluation artifacts.
 
 ---
@@ -89,15 +89,36 @@
 
 ---
 
+## 4a. Pre-Publication Audit Fixes (2026-12-26)
+
+Each behavior fix has a regression test in `test_week4_assistant.py`, `test_week5_intelligence.py`, `assistant.test.tsx`, or `routes.test.tsx`.
+
+| Area | Defect found in the uncommitted 2026-12-20 work | Fix |
+|---|---|---|
+| Assistant abstention | Whole-word matching abstained on singular/plural differences (`datasets` vs `dataset`) | Shared singular/plural term key for the abstention check and sentence selection |
+| Assistant conversations | A workspace switch overwrote the target workspace's saved conversation; New Conversation kept old messages and was undone by a reload; a late conversation list could discard an in-flight question | Selection is saved per workspace on user action; restore is skipped while a question is in flight |
+| Summaries | Prose after `.)` or opening with the paper title was dropped as metadata; papers with only short or unspaced sentences had no points; quotes were cut at 120 characters | Corrected sentence boundaries, narrower title filter, unfiltered fallback, full-sentence quotes |
+| Comparison | `BM25`, `DPR`, and `T5` were ignored; `word2vec` was reduced to `word` | Acronyms and alphanumeric names count as topical terms |
+| Quality Center | The previous paper's chunks stayed visible while the next paper loaded; `format:check` failed | Inspection data clears on paper change; file reformatted |
+| Tests and tooling | The summary cache-invalidation test patched the version to its current value; bare `pytest` crawled `data/`; Explorer ready-first ordering had no test | Distinct patched version; `testpaths = ["tests"]` (same 426 tests collected); ordering test added |
+
+Scope: the uncommitted changes were reviewed closely. The 137 earlier commits were scanned for secrets, databases, and large files and covered by the full gate, not reviewed line by line.
+
+---
+
 ## 5. Verification Commands & Observed Results
+
+The 2026-12-26 runs used `HF_HOME=C:\Users\<user>\.cache\huggingface`, where the pinned models are cached. With `HF_HOME` pointing at a folder without them, eight assistant tests fail; run `python -m scripts.prepare_models` to populate it.
 
 | Check / Command | Scope | Result | Exit Code |
 |---|---|---|---|
-| `powershell -ExecutionPolicy Bypass -File scripts/run_browser_suite.ps1 -RequireWeek6 -BackendPort 18435 -FrontendPort 18436 -TimeoutSeconds 30` (fresh run on `d5b5c0a` + `R4` fix; ports `51435`/`51535` were Windows-excluded) | Full disposable live Chrome E2E (`J1-J9`, `R1-R7`, populated Assistant `1440/768/375px`, `is_abstention=False` gate, source-aware page/quote, true `(1, 2)` cross-page UI navigation with `[2]` pub-ref non-clickable & `[1]`/`[3]` evidence navigation, abstention closest-evidence banner) | **12/12 PASS** (`4m25s`) — [browser_verification_summary.json](../docs/browser_verification_summary.json) | `0` |
-| `.venv\Scripts\python.exe -m pytest -q` (fresh run on `d5b5c0a` + `R4` fix) | Full backend regression (opt-in `clean_install` deselected) | **407 passed, 2 deselected** (`239.90s`) | `0` |
-| `.venv\Scripts\python.exe -m pytest -q` (historical pre-collision/pre-commit pass) | Full backend regression (opt-in `clean_install` deselected) | **405 passed, 2 deselected** (`210.66s`) | `0` |
-| `npm --prefix frontend test -- --run` (fresh run on `d5b5c0a`) | Frontend Vitest | **8/8 files, 77/77 tests PASS** (`42.27s`) | `0` |
-| `npm --prefix frontend run lint` & `typecheck` & `format:check` & `build` (fresh run on `d5b5c0a`) | ESLint, `tsc --noEmit`, Prettier, `vite build` | **0 errors**, built cleanly (`8.18s`) | `0` |
+| `powershell -ExecutionPolicy Bypass -File scripts/run_browser_suite.ps1 -RequireWeek6 -BackendPort 18435 -FrontendPort 18436 -TimeoutSeconds 30` (2026-12-26, `663ae16` + audit fixes) | Full disposable live Chrome E2E (`J1-J9`, `R1-R7`, populated Assistant `1440/768/375px`, `is_abstention=False` gate, source-aware page/quote, true `(1, 2)` cross-page UI navigation with `[2]` pub-ref non-clickable & `[1]`/`[3]` evidence navigation, abstention closest-evidence banner) | **12/12 PASS** (`3m10s`) — [browser_verification_summary.json](../docs/browser_verification_summary.json) | `0` |
+| Real-user acceptance audit (live Google Chrome + FastAPI `18435` + `worker.main` + Vite `18436`, disposable storage) | Real public PDFs (`cohan_2019_structural_scaffolds.pdf` 11p/504KB cold `37.58s`, `karpukhin_2020_dpr.pdf` 13p/404KB warm `24.9s`) + `scanned_unextractable_control.pdf` (`failed`) + duplicate upload; J1-J5 (`1440/768/375px`, first analysis `26.45s`, DOCX export `0.39s` / 39,103 bytes, `0` console/HTTP errors) | **PASS** (historical, 2026-12-20; its screenshots and report are not in the repository) | `0` |
+| `.venv\Scripts\python.exe -m pytest -q` (2026-12-26, `663ae16` + audit fixes) | Full backend regression (opt-in `clean_install` deselected) | **426 passed, 2 deselected** (`282.47s`) | `0` |
+| `.venv\Scripts\python.exe -m pytest -q` (historical 2026-12-20 pass) | Full backend regression (opt-in `clean_install` deselected) | **408 passed, 2 deselected** (`219.84s`) | `0` |
+| `.venv\Scripts\python.exe -m pytest -q` (historical pre-`663ae16` pass on `d5b5c0a`) | Full backend regression (opt-in `clean_install` deselected) | **407 passed, 2 deselected** (`239.90s`) | `0` |
+| `npm --prefix frontend test -- --run` (2026-12-26, `663ae16` + audit fixes) | Frontend Vitest | **8/8 files, 83/83 tests PASS** (`34.34s`) | `0` |
+| `npm --prefix frontend run lint` & `typecheck` & `format:check` & `build` (2026-12-26, `663ae16` + audit fixes) | ESLint, `tsc --noEmit`, Prettier, `vite build` | **0 errors**, built cleanly (`4.90s`) | `0` |
 | `git diff --check` (fresh run on `manav`) | Whitespace & conflict-marker check | **Clean** | `0` |
 | `.gitattributes` (`frontend/src/**/*.{ts,tsx,css} text eol=lf`) + `git check-attr` + disposable `core.autocrlf=true` checkout | Reproducible LF checkout for `format:check` on Windows | `hasCRLF=False` on TS/TSX/CSS (`client.ts`, `ResearchAssistantPage.tsx`, `globals.css`); `format:check` **PASS** | `0` |
 | `.venv\Scripts\python.exe -m scripts.prepare_models --verify-only` | Local pinned MiniLM + NLI model verification | **PASS** (MiniLM + `nli-deberta-v3-xsmall`) | `0` |
@@ -111,7 +132,7 @@
 
 ## 6. Remaining Limitations & Unmet Original-Plan Criteria
 
-1. **Hosted LLM Generation (`ROADMAP.md` §Recommended scope, `WEEKLY_BUILD_PLAN.md` Week 1/4):** `GENERATOR_PROVIDER` is `"mock"` with no API key configured, so answers are synthesized extractively rather than by a hosted LLM.
+1. **Hosted LLM Generation (`ROADMAP.md` §Recommended scope, `WEEKLY_BUILD_PLAN.md` Week 1/4):** `GENERATOR_PROVIDER` is `"mock"` with no API key configured, so answers are synthesized extractively rather than by a hosted LLM. Live hosted connectivity remains **unverified**; no authorized key was tested.
 2. **NLI Verifier Scope & Offline Portability:** Evaluated on a 20-case labeled suite (`90%` accuracy, `0%` false-support), not a full multi-paper NLI benchmark. When `cross-encoder/nli-deberta-v3-xsmall` is disabled or absent in offline/cache_first mode, `AssistantService` falls back safely to deterministic heuristics and surfaces the executed path via `verification_mode` (`heuristic_fallback` / `mixed`) in both the API and UI.
 3. **CodeRabbit Coverage vs. Subsequent Edits:** `coderabbit review --committed --base-commit a2f4517` (historical pre-`8600cfb` run) and `coderabbit review --agent --uncommitted --include-untracked` (2026-12-16, 35 files, 9 findings + 3 unverified) both completed; subsequent targeted edits made after that 2026-12-16 CodeRabbit run (the atomic `_NliBundle` race fix, Journey 5 source-aware citation checks, cross-page citation provenance resolution, responsive header/pane wrapping, and doc reconciliation) are verified by fresh pytest, Vitest, Ruff, `git diff --check`, and live Chrome browser runs rather than a follow-up CodeRabbit run.
 4. **Deferred Post-MVP Features (In Scope as Deferred):** OCR for scanned PDFs, figure/chart understanding, automatic paper discovery, knowledge graphs (`graph_*`), research-gap synthesis, and multi-user authentication.
