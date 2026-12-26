@@ -4,6 +4,23 @@ import { PaperItem } from "../../api/types";
 import { api } from "../../api/client";
 import { Button } from "../ui/Button";
 
+const HEADER_LINK_STYLE: React.CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "8px",
+  height: "32px",
+  padding: "6px 14px",
+  borderRadius: "var(--r-pill)",
+  border: "1px solid var(--hairline)",
+  background: "var(--surface-soft)",
+  boxShadow: "var(--raise-1)",
+  color: "var(--text-primary)",
+  fontSize: "13px",
+  fontWeight: 600,
+  textDecoration: "none",
+  whiteSpace: "nowrap",
+};
+
 interface PdfViewerModalProps {
   paper: PaperItem | null;
   isOpen: boolean;
@@ -19,9 +36,12 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 }) => {
   const modalRef = useRef<HTMLDivElement>(null);
   const previouslyFocusedElement = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const hasPaper = Boolean(paper);
 
   useEffect(() => {
-    if (isOpen && paper) {
+    if (isOpen && hasPaper) {
       previouslyFocusedElement.current = document.activeElement as HTMLElement;
 
       const timer = setTimeout(() => {
@@ -34,7 +54,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       const handleKeyDown = (e: KeyboardEvent) => {
         if (e.key === "Escape") {
           e.preventDefault();
-          onClose();
+          onCloseRef.current();
         }
 
         // Trap focus inside modal
@@ -70,7 +90,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         }
       };
     }
-  }, [isOpen, paper, onClose]);
+  }, [isOpen, hasPaper]);
 
   if (!isOpen || !paper) return null;
 
@@ -174,27 +194,21 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               target="_blank"
               rel="noopener noreferrer"
               download={paper.original_filename}
-              style={{ textDecoration: "none" }}
+              aria-label="Download original PDF"
+              style={HEADER_LINK_STYLE}
             >
-              <Button
-                variant="soft"
-                size="sm"
-                aria-label="Download original PDF"
-              >
-                <Download size={14} />
-                <span>Download</span>
-              </Button>
+              <Download size={14} />
+              <span>Download</span>
             </a>
             <a
               href={fileUrl}
               target="_blank"
               rel="noopener noreferrer"
-              style={{ textDecoration: "none" }}
+              aria-label="Open in new window"
+              style={HEADER_LINK_STYLE}
             >
-              <Button variant="soft" size="sm" aria-label="Open in new window">
-                <ExternalLink size={14} />
-                <span>New Tab</span>
-              </Button>
+              <ExternalLink size={14} />
+              <span>New Tab</span>
             </a>
             <Button
               variant="ghost"

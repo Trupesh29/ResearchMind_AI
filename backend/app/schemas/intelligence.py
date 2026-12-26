@@ -1,6 +1,8 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from backend.app.schemas.retrieval import MAX_SELECTED_PAPERS
 
 
 class SectionItem(BaseModel):
@@ -114,11 +116,16 @@ class ExperimentExtractResponse(BaseModel):
 
 class ReportGenerateRequest(BaseModel):
     workspace_id: str
-    title: str | None = "Research Intelligence Synthesis Report"
-    paper_ids: list[str]
+    title: str | None = Field(default="Research Intelligence Synthesis Report", max_length=255)
+    paper_ids: list[str] = Field(min_length=1, max_length=MAX_SELECTED_PAPERS)
     summary_style: SummaryStyle = "technical"
     include_comparison: bool = True
     include_experiments: bool = True
+
+    @field_validator("paper_ids")
+    @classmethod
+    def drop_repeated_papers(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(value))
 
 
 class ReportStatusResponse(BaseModel):

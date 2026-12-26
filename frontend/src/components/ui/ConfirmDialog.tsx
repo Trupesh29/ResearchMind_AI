@@ -27,6 +27,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   const previouslyFocusedElement = useRef<HTMLElement | null>(null);
+  const latest = useRef({ isLoading, onCancel });
+  latest.current = { isLoading, onCancel };
 
   useEffect(() => {
     if (isOpen) {
@@ -41,9 +43,9 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       }, 50);
 
       const handleKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape" && !isLoading) {
+        if (e.key === "Escape" && !latest.current.isLoading) {
           e.preventDefault();
-          onCancel();
+          latest.current.onCancel();
           return;
         }
 
@@ -80,7 +82,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
         }
       };
     }
-  }, [isOpen, isLoading, onCancel]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

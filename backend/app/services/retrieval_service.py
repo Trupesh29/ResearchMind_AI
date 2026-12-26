@@ -106,7 +106,7 @@ def retrieve_passages(
         raise AppException(
             ErrorCode.PAPER_NOT_READY,
             f"Paper '{nr.id}' is not ready for retrieval (status: '{nr.status}').",
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=status.HTTP_409_CONFLICT,
             details={"paper_id": nr.id, "status": nr.status},
         )
 
@@ -125,12 +125,12 @@ def retrieve_passages(
             raise AppException(
                 ErrorCode.INDEX_BUILDING,
                 "Workspace index is currently building. Please retry once indexing completes.",
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                status_code=status.HTTP_409_CONFLICT,
             )
         raise AppException(
             ErrorCode.NO_ACTIVE_INDEX,
             f"No active search index available for workspace '{request.workspace_id}'.",
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=status.HTTP_409_CONFLICT,
         )
 
     if (
@@ -265,7 +265,7 @@ def retrieve_passages(
             logger.error(f"Error during dense retrieval: {exc}", exc_info=True)
             raise AppException(
                 ErrorCode.INTERNAL_ERROR,
-                f"Dense retrieval failed: {exc}",
+                "Dense retrieval failed. See the server log for details.",
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             ) from exc
         dense_ms = (time.perf_counter() - t_dense0) * 1000
@@ -288,7 +288,7 @@ def retrieve_passages(
             logger.error(f"Error during sparse retrieval: {exc}", exc_info=True)
             raise AppException(
                 ErrorCode.INTERNAL_ERROR,
-                f"Sparse retrieval failed: {exc}",
+                "Sparse retrieval failed. See the server log for details.",
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             ) from exc
         sparse_ms = (time.perf_counter() - t_sparse0) * 1000

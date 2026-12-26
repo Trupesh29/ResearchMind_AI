@@ -88,7 +88,12 @@ export const App: React.FC = () => {
           />
         );
       case "/library":
-        return <LibraryPage onNavigate={handleNavigate} />;
+        return (
+          <LibraryPage
+            onNavigate={handleNavigate}
+            maxUploadMb={configData?.max_upload_mb}
+          />
+        );
       case "/quality":
         return <QualityCenterPage onNavigate={handleNavigate} />;
       case "/explorer":

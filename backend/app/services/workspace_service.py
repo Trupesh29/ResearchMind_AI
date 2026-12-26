@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.core.errors import AppException, ErrorCode
-from backend.app.db.models import Paper, Workspace
+from backend.app.db.models import EmbeddingIndex, Paper, Report, Workspace
 from backend.app.schemas.workspace import WorkspaceCreate, WorkspaceUpdate
 from backend.app.services import quarantine_service
 
@@ -143,6 +143,11 @@ def get_workspace_detail(db: Session, user_id: str, workspace_id: str) -> dict[s
         .filter(Paper.workspace_id == ws.id)
         .one()
     )
+    active_index = (
+        db.query(EmbeddingIndex)
+        .filter(EmbeddingIndex.workspace_id == ws.id, EmbeddingIndex.status == "active")
+        .first()
+    )
 
     return {
         "id": ws.id,
@@ -151,7 +156,9 @@ def get_workspace_detail(db: Session, user_id: str, workspace_id: str) -> dict[s
         "created_at": ws.created_at,
         "paper_count": counts.paper_count,
         "ready_count": counts.ready_count,
-        "active_index": None,
+        "active_index": (
+            {"model_name": active_index.model_name, "version": active_index.version} if active_index else None
+        ),
     }
 
 
@@ -229,6 +236,8 @@ def delete_workspace(
 
     # Collect backing files
     papers = db.query(Paper).filter(Paper.workspace_id == ws.id).all()
+    paper_ids = [p.id for p in papers]
+    report_ids = [row.id for row in db.query(Report.id).filter(Report.workspace_id == ws.id)]
 
     staged_entries: list[tuple[Path, Path, Path]] = []  # (original_path, staged_path, meta_path)
     handled_storage_paths: set[str] = set()
@@ -310,6 +319,10 @@ def delete_workspace(
                 status_code=500,
                 details={"workspace_id": ws.id, "status": "quarantined_for_recovery"},
             )
+
+    quarantine_service.remove_derived_files(
+        data_dir, paper_ids=paper_ids, workspace_id=workspace_id, report_ids=report_ids
+    )
 
     # Database commit succeeded: permanently unlink all quarantined files
     all_purged = True

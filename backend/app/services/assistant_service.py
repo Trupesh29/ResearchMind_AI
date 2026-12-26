@@ -10,16 +10,18 @@ Orchestrates:
 7. Persistent conversation and message logging
 """
 
+import html
 import json
 import logging
 import re
 import time
+from datetime import datetime, timedelta
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 from uuid import uuid4
 
 import httpx
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import Settings, settings as default_settings
@@ -33,7 +35,7 @@ from backend.app.schemas.assistant import (
     ResearchAssistantResponse,
     ResearchQueryRequest,
 )
-from backend.app.schemas.retrieval import RetrievalPassage, RetrievalQueryRequest
+from backend.app.schemas.retrieval import MAX_QUERY_LENGTH, RetrievalPassage, RetrievalQueryRequest
 from backend.app.services import nli_verifier
 
 logger = logging.getLogger("researchmind.assistant")
@@ -135,9 +137,13 @@ class AssistantService:
 
         # If user asks a short follow-up (e.g. "what was its accuracy?", "and the learning rate?")
         # resolve against the latest user query context.
-        follow_up_triggers = ["it", "its", "their", "this", "that", "these", "those", "what about", "and", "why did"]
+        follow_up_triggers = ["it", "its", "their", "this", "that", "these", "those", "and"]
         words = clean_q.lower().split()
-        is_follow_up = any(t in words[:3] for t in follow_up_triggers) or len(words) <= 4
+        is_follow_up = (
+            any(t in words[:3] for t in follow_up_triggers)
+            or words[:2] in (["what", "about"], ["why", "did"])
+            or len(words) <= 4
+        )
 
         if is_follow_up:
             last_user_msg = next((m for m in reversed(recent_messages) if m.role == "user"), None)
@@ -146,7 +152,8 @@ class AssistantService:
                 last_topic = last_user_msg.content.strip()
                 # Clean punctuation
                 last_topic = re.sub(r"[?!.]+$", "", last_topic)
-                return f"{clean_q} regarding {last_topic}"
+                # The user's own words always survive; only the borrowed topic is shortened to fit.
+                return f"{clean_q} regarding {last_topic}"[: max(len(clean_q), MAX_QUERY_LENGTH)].rstrip()
 
         return clean_q
 
@@ -158,11 +165,11 @@ class AssistantService:
         """
         blocks = []
         for idx, p in enumerate(passages, start=1):
-            # Sanitize any attempted tag breakout inside text
-            safe_text = p.text.replace("</source>", "").replace("<source>", "")
+            # Paper text and metadata are untrusted: escape every source tag and attribute value.
+            safe_text = re.sub(r"<(?=\s*/?\s*source\b)", "&lt;", p.text, flags=re.IGNORECASE)
             block = (
-                f'<source id="{idx}" paper_id="{p.paper_id}" page="{p.page_number}" '
-                f'section="{p.section_title or "Main"}">\n'
+                f'<source id="{idx}" paper_id="{html.escape(p.paper_id)}" page="{p.page_number}" '
+                f'section="{html.escape(p.section_title or "Main")}" paper="{html.escape(p.paper_title or "")}">\n'
                 f"{safe_text}\n"
                 f"</source>"
             )
@@ -798,6 +805,14 @@ class AssistantService:
             verification_mode = "mixed"
         return cleaned_answer.strip(), citations, verification_mode
 
+    @staticmethod
+    def _pause_before_retry(attempt: int, retry_after: str) -> None:
+        """Wait 0.5s, 1s, 2s ... or the provider's Retry-After seconds, never more than 8 seconds."""
+        delay = 0.5 * 2 ** (attempt - 1)
+        if retry_after.strip().isdigit():
+            delay = max(delay, float(retry_after))
+        time.sleep(min(delay, 8.0))
+
     @classmethod
     def _call_hosted_generator(
         cls,
@@ -822,15 +837,15 @@ class AssistantService:
             "like \u27e61\u27e7, \u27e62\u27e7 matching the source id attributes. "
             "Preserve any original publication references such as [12] as plain text."
         )
-        source_blocks = [
-            f"<source id=\"{idx}\" paper=\"{p.paper_title}\" page=\"{p.page_number}\">\n"
-            f"{p.text.replace(chr(0x27E6), chr(0xE000)).replace(chr(0x27E7), chr(0xE001))}\n</source>"
-            for idx, p in enumerate(passages, start=1)
-        ]
-        user_prompt = (
-            f"Question: {query}\n\n"
-            f"Sources:\n" + "\n\n".join(source_blocks)
+        sources = cls.format_untrusted_sources(
+            [
+                p.model_copy(
+                    update={"text": p.text.replace(chr(0x27E6), chr(0xE000)).replace(chr(0x27E7), chr(0xE001))}
+                )
+                for p in passages
+            ]
         )
+        user_prompt = f"Question: {query}\n\nSources:\n{sources}"
 
         if provider in ("openai", "openai_compatible"):
             base_url = (settings.GENERATOR_BASE_URL or "https://api.openai.com/v1").rstrip("/")
@@ -857,8 +872,9 @@ class AssistantService:
             }
             payload = {
                 "model": settings.GENERATOR_MODEL,
-                "max_tokens": 1024,
-                "temperature": 0.1,
+                # No sampling parameters: current Claude models reject them with HTTP 400. Current models
+                # also spend max_tokens on thinking, so leave room for both thinking and the answer.
+                "max_tokens": 4096,
                 "system": system_prompt,
                 "messages": [{"role": "user", "content": user_prompt}],
             }
@@ -872,12 +888,17 @@ class AssistantService:
         max_attempts = max(1, min(6, int(settings.GENERATOR_MAX_RETRIES) + 1))
         timeout_seconds = max(1.0, float(settings.GENERATOR_TIMEOUT_SECONDS))
         last_error = "unknown error"
+        retry_after = ""
         for attempt in range(max_attempts):
+            if attempt:
+                cls._pause_before_retry(attempt, retry_after)
+                retry_after = ""
             try:
                 with httpx.Client(timeout=timeout_seconds) as client:
                     resp = client.post(url, headers=headers, json=payload)
                 if resp.status_code in (429, 500, 502, 503, 504) and attempt + 1 < max_attempts:
                     last_error = f"HTTP {resp.status_code}"
+                    retry_after = getattr(resp, "headers", {}).get("retry-after", "")
                     continue
                 if resp.status_code >= 400:
                     raise AppException(
@@ -1118,23 +1139,46 @@ class AssistantService:
             "generation_mode": generation_mode,
         }
 
+    @staticmethod
+    def _get_owned_workspace(db: Session, workspace_id: str, user_id: str) -> Workspace:
+        ws = db.execute(
+            select(Workspace).where(Workspace.id == workspace_id, Workspace.user_id == user_id)
+        ).scalar_one_or_none()
+        if not ws:
+            raise AppException(
+                code=ErrorCode.NOT_FOUND,
+                message=f"Workspace '{workspace_id}' not found",
+                status_code=404,
+            )
+        return ws
+
+    @staticmethod
+    def _get_owned_conversation(db: Session, conversation_id: str, user_id: str) -> Conversation:
+        conversation = db.execute(
+            select(Conversation)
+            .join(Workspace, Conversation.workspace_id == Workspace.id)
+            .where(Conversation.id == conversation_id, Workspace.user_id == user_id)
+        ).scalar_one_or_none()
+        if not conversation:
+            raise AppException(
+                code=ErrorCode.NOT_FOUND,
+                message=f"Conversation '{conversation_id}' not found",
+                status_code=404,
+            )
+        return conversation
+
     @classmethod
     def execute_research_query(
         cls,
         db: Session,
         req: ResearchQueryRequest,
         settings: Settings,
+        user_id: str,
     ) -> ResearchAssistantResponse:
         t_start = time.perf_counter()
 
         # 1. Validate Workspace
-        ws = db.execute(select(Workspace).where(Workspace.id == req.workspace_id)).scalar_one_or_none()
-        if not ws:
-            raise AppException(
-                code=ErrorCode.NOT_FOUND,
-                message=f"Workspace '{req.workspace_id}' not found",
-                status_code=404,
-            )
+        ws = cls._get_owned_workspace(db, req.workspace_id, user_id)
 
         # 2. Validate Selected Papers (must exist, belong to workspace, and be ready)
         papers = (
@@ -1162,7 +1206,7 @@ class AssistantService:
             raise AppException(
                 code=ErrorCode.PAPER_NOT_READY,
                 message=f"Papers not ready for research queries: {not_ready}",
-                status_code=400,
+                status_code=409,
             )
 
         # 3. Retrieve or Create Conversation
@@ -1190,8 +1234,8 @@ class AssistantService:
                 workspace_id=req.workspace_id,
                 title=title,
             )
-            db.add(conversation)
-            db.flush()
+            # Added to the session only in step 7: writing now would hold SQLite's single write lock
+            # through model loading and the hosted request.
 
         # 4. Standalone Query Rewriter
         rewritten_query = cls.rewrite_query(req.query, recent_messages)
@@ -1228,7 +1272,12 @@ class AssistantService:
         gen_duration_ms = round((time.perf_counter() - t_gen_start) * 1000, 2)
 
         # 7. Persist User and Assistant Messages
+        if not req.conversation_id:
+            db.add(conversation)
+            db.flush()
         now = utcnow_iso()
+        # Messages are ordered by created_at, so the reply must be strictly later than the question.
+        replied_at = (datetime.fromisoformat(now) + timedelta(microseconds=1)).isoformat()
         user_msg = Message(
             id=str(uuid4()),
             conversation_id=conversation.id,
@@ -1251,12 +1300,12 @@ class AssistantService:
             retrieved_passages_json=json.dumps(passages_payload),
             citations_json=json.dumps(citations_payload),
             is_abstention=1 if is_abstention else 0,
-            created_at=now,
+            created_at=replied_at,
         )
         db.add(assistant_msg)
 
         # Update conversation updated_at
-        conversation.updated_at = now
+        conversation.updated_at = replied_at
         db.commit()
 
         total_duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
@@ -1290,25 +1339,25 @@ class AssistantService:
         cls,
         db: Session,
         workspace_id: str,
+        user_id: str,
     ) -> List[ConversationSummary]:
-        convs = (
-            db.execute(
-                select(Conversation)
-                .where(Conversation.workspace_id == workspace_id)
-                .order_by(desc(Conversation.updated_at))
-            )
-            .scalars()
-            .all()
-        )
+        cls._get_owned_workspace(db, workspace_id, user_id)
+        rows = db.execute(
+            select(Conversation, func.count(Message.id))
+            .outerjoin(Message, Message.conversation_id == Conversation.id)
+            .where(Conversation.workspace_id == workspace_id)
+            .group_by(Conversation.id)
+            .order_by(desc(Conversation.updated_at))
+        ).all()
 
         summaries = []
-        for c in convs:
+        for c, message_count in rows:
             summaries.append(
                 ConversationSummary(
                     id=c.id,
                     workspace_id=c.workspace_id,
                     title=c.title,
-                    message_count=len(c.messages),
+                    message_count=message_count,
                     created_at=c.created_at,
                     updated_at=c.updated_at,
                 )
@@ -1320,15 +1369,9 @@ class AssistantService:
         cls,
         db: Session,
         conversation_id: str,
+        user_id: str,
     ) -> ConversationDetail:
-        c = db.execute(select(Conversation).where(Conversation.id == conversation_id)).scalar_one_or_none()
-
-        if not c:
-            raise AppException(
-                code=ErrorCode.NOT_FOUND,
-                message=f"Conversation '{conversation_id}' not found",
-                status_code=404,
-            )
+        c = cls._get_owned_conversation(db, conversation_id, user_id)
 
         messages_resp = []
         for m in c.messages:
@@ -1374,15 +1417,7 @@ class AssistantService:
         cls,
         db: Session,
         conversation_id: str,
+        user_id: str,
     ) -> None:
-        c = db.execute(select(Conversation).where(Conversation.id == conversation_id)).scalar_one_or_none()
-
-        if not c:
-            raise AppException(
-                code=ErrorCode.NOT_FOUND,
-                message=f"Conversation '{conversation_id}' not found",
-                status_code=404,
-            )
-
-        db.delete(c)
+        db.delete(cls._get_owned_conversation(db, conversation_id, user_id))
         db.commit()

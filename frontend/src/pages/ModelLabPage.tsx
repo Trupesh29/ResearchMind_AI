@@ -16,8 +16,16 @@ interface ModelLabPageProps {
   onNavigate: (path: string) => void;
 }
 
+/** Accuracy of always predicting the largest class of the same split. */
+const majorityAccuracy = (perClass?: Record<string, { support: number }>) => {
+  const supports = Object.values(perClass ?? {}).map((c) => c.support);
+  const total = supports.reduce((sum, n) => sum + n, 0);
+  return total > 0 ? Math.max(...supports) / total : null;
+};
+
 export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
   const [reports, setReports] = useState<ModelLabReportsResponse | null>(null);
+  const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -30,6 +38,7 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
       })
       .catch((err) => {
         console.error("Failed to fetch model lab reports", err);
+        if (!cancelled) setLoadError(true);
       });
     return () => {
       cancelled = true;
@@ -37,6 +46,13 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
   }, []);
 
   const testReport = reports?.test_evaluation;
+  const testMajority = majorityAccuracy(testReport?.per_class);
+  const sampleCount = testReport?.sample_count?.toLocaleString("en-US");
+  const trial = reports?.distilbert_trial;
+  const trialMetrics = trial?.validation_metrics;
+  const trialMajority = majorityAccuracy(trialMetrics?.per_class);
+  const trialBeatsMajority =
+    trialMajority !== null && trialMetrics?.accuracy > trialMajority + 0.0005;
 
   return (
     <div
@@ -88,8 +104,8 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
               lineHeight: 1.5,
             }}
           >
-            SciCite citation intent classification experimentation, baseline
-            model evaluation, learning curves, and local CLI reproducibility.
+            SciCite citation intent classification: baseline evaluation, a short
+            DistilBERT trial, and the commands to reproduce them.
           </p>
         </div>
         <Button variant="ink" onClick={() => onNavigate("/dashboard")}>
@@ -97,6 +113,16 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
           <span>Dashboard</span>
         </Button>
       </div>
+
+      {loadError && (
+        <div
+          role="alert"
+          style={{ color: "var(--red-text)", fontSize: "13px" }}
+        >
+          The evaluation reports could not be loaded. Check that the backend is
+          running, then reload this page.
+        </div>
+      )}
 
       {/* Model Lab Cards */}
       <div
@@ -145,7 +171,7 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                 }}
               >
                 Categorizes citation contexts into Background, Method, or Result
-                Comparison with balanced splits and strict label schemas.
+                Comparison with fixed splits and strict label schemas.
               </p>
             </div>
           </div>
@@ -189,9 +215,8 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                   lineHeight: 1.5,
                 }}
               >
-                Benchmarked against Majority Class and TF-IDF baselines.
-                Fine-tuned DistilBERT models with confusion matrices and macro
-                F1 scores.
+                Majority-class and TF-IDF baselines, plus a short DistilBERT
+                trial, reported with confusion matrices and macro-F1 scores.
               </p>
             </div>
           </div>
@@ -225,7 +250,7 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                   color: "var(--text-primary)",
                 }}
               >
-                Learning Curves & Telemetry
+                Training Telemetry
               </h2>
               <p
                 style={{
@@ -235,9 +260,8 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                   lineHeight: 1.5,
                 }}
               >
-                Tracks loss progression, validation accuracy, early stopping
-                checkpoints, and hardware performance metrics across training
-                epochs.
+                The training script records loss, validation metrics, duration,
+                and resumable checkpoints in its report file.
               </p>
             </div>
           </div>
@@ -276,13 +300,16 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                   margin: 0,
                 }}
               >
-                Held-out evaluation over 1,861 unseen citation contexts with
-                zero train/test leakage.
+                {testReport.model_name || "Unnamed model"}, evaluated on{" "}
+                {sampleCount ?? "the"} held-out citation contexts of the test
+                split.
               </p>
             </div>
             <div style={{ display: "flex", gap: "8px" }}>
-              <Badge variant="neutral">Verified Test Split</Badge>
-              <Badge variant="neutral">1,861 Samples</Badge>
+              <Badge variant="neutral">Test Split</Badge>
+              {sampleCount && (
+                <Badge variant="neutral">{sampleCount} Samples</Badge>
+              )}
             </div>
           </div>
 
@@ -328,7 +355,8 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                   color: "var(--green-text, #248a3d)",
                 }}
               >
-                +22.89% over Majority Baseline
+                {testMajority !== null &&
+                  `${testReport.accuracy >= testMajority ? "+" : ""}${((testReport.accuracy - testMajority) * 100).toFixed(2)} points vs. majority class (${(testMajority * 100).toFixed(2)}%)`}
               </div>
             </div>
 
@@ -360,7 +388,7 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                 {testReport.macro_f1.toFixed(4)}
               </div>
               <div style={{ fontSize: "11px", color: "var(--text-secondary)" }}>
-                Balanced across 3 classes
+                Unweighted mean of 3 classes
               </div>
             </div>
 
@@ -421,15 +449,21 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                   margin: "10px 0",
                 }}
               >
-                Step 15 Resumed
+                {trialMetrics
+                  ? `Macro-F1 ${trialMetrics.macro_f1.toFixed(4)}`
+                  : "No result"}
               </div>
               <div
-                style={{
-                  fontSize: "11px",
-                  color: "var(--green-text, #248a3d)",
-                }}
+                style={{ fontSize: "11px", color: "var(--text-secondary)" }}
               >
-                Checkpoint integrity verified
+                {trialMetrics &&
+                  `Validation split, ${trial?.hyperparameters?.train_samples ?? "limited"} training samples. ${
+                    trialMajority === null
+                      ? ""
+                      : trialBeatsMajority
+                        ? "Beats the majority class."
+                        : "No better than always predicting the largest class."
+                  }`}
               </div>
             </div>
           </div>
@@ -635,7 +669,7 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
           To maintain strict hardware boundary isolation and avoid GPU memory
           conflicts with the web server, model training, evaluation, and
           artifact generation are executed via dedicated command-line scripts in{" "}
-          <code>ml/</code>:
+          <code>scripts/</code>:
         </p>
         <div
           style={{
@@ -649,8 +683,7 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
             overflowX: "auto",
           }}
         >
-          .venv\Scripts\python -m ml.train --dataset scicite --model distilbert
-          --epochs 3
+          .venv\Scripts\python scripts\train_scicite_distilbert.py --epochs 3
         </div>
       </div>
     </div>

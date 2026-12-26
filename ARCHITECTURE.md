@@ -217,11 +217,13 @@ processing job (worker), each stage recorded in processing_jobs
    8. ready        → paper.status = 'ready'
 ```
 
-**Failure handling:** each stage is idempotent. A failed stage retries up to twice automatically, then waits for a manual reprocess. The original PDF is never changed, and partial chunks from a failed run are removed before retry.
+**Failure handling:** each stage is idempotent. The design calls for up to two automatic retries of a failed stage; today a failed stage goes straight to `failed` and waits for a manual reprocess. The original PDF is never changed, and partial chunks from a failed run are removed before retry.
 
 **Quality surface:** flagged pages (`possible_scan`, `table_unreliable`, `equations_may_be_missing`) are stored and shown in the Quality Center. They also lower the confidence of answers that rely on those pages.
 
 **Index lifecycle:** adding a paper appends vectors to the active index. Deleting marks chunks as tombstoned and rebuilds when about 20% are deleted or on demand. Changing the embedding model or chunking creates a **new index version** and re-embeds; versions are never mixed.
+
+> **Current implementation:** every publication builds a complete new version, and older versions stay on disk. Deleting a paper removes its rows, so it can no longer be found, but its vectors and terms stay in the index files until the next publication. The 20% and on-demand rebuilds are not implemented.
 
 ---
 

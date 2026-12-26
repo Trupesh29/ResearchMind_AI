@@ -226,11 +226,12 @@ async def process_paper_upload(
                     authors_list = [a.strip() for a in author_str.split(",") if a.strip()] if author_str else []
 
                 except Exception as exc:
+                    logger.warning(f"Rejected unreadable PDF upload: {exc}")
                     rejected_items.append(
                         PaperUploadRejectedItem(
                             original_filename=display_name,
                             code=ErrorCode.PDF_UNREADABLE.value,
-                            message=f"PDF structure is corrupt or unreadable: {exc}",
+                            message="PDF structure is corrupt or unreadable.",
                         )
                     )
                     continue
@@ -353,12 +354,14 @@ def list_papers(
         query = query.filter(Paper.status == status)
 
     if q and q.strip():
-        term = f"%{q.strip()}%"
+        needle = q.strip()
+        # authors_json is stored ASCII-escaped, so "Müller" has to be looked up as "M\u00fcller" too.
+        author_needles = {needle, json.dumps(needle)[1:-1]}
         query = query.filter(
             or_(
-                Paper.title.ilike(term),
-                Paper.original_filename.ilike(term),
-                Paper.authors_json.ilike(term),
+                Paper.title.icontains(needle, autoescape=True),
+                Paper.original_filename.icontains(needle, autoescape=True),
+                *(Paper.authors_json.icontains(item, autoescape=True) for item in sorted(author_needles)),
             )
         )
 
@@ -495,6 +498,8 @@ def delete_paper(db: Session, user_id: str, paper_id: str, settings: Settings | 
                 status_code=500,
                 details={"paper_id": paper_id, "status": "quarantined_for_recovery"},
             )
+
+    quarantine_service.remove_derived_files(cfg.DATA_DIR, paper_ids=[paper_id])
 
     # Database commit succeeded: permanently unlink quarantined file
     if staged_path and meta_path and staged_path.exists():

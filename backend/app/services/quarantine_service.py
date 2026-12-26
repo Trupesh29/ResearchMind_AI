@@ -14,6 +14,7 @@ Manages physical document file lifecycle during deletions and rollbacks:
 
 import json
 import logging
+import shutil
 import time
 import uuid
 from datetime import UTC, datetime
@@ -25,6 +26,35 @@ from sqlalchemy.orm import Session
 from backend.app.db.models import Paper
 
 logger = logging.getLogger("researchmind.quarantine")
+
+
+def remove_derived_files(
+    data_dir: Path,
+    *,
+    paper_ids: list[str] | None = None,
+    workspace_id: str | None = None,
+    report_ids: list[str] | None = None,
+) -> None:
+    """Remove rebuildable files of rows whose deletion is already committed.
+
+    Best effort: the rows are gone, so a locked file is logged and must not fail the request.
+    """
+    data_dir = Path(data_dir)
+    directories = [data_dir / "embeddings" / paper_id for paper_id in paper_ids or [] if paper_id]
+    if workspace_id:
+        directories.append(data_dir / "indexes" / workspace_id)
+    for directory in directories:
+        try:
+            shutil.rmtree(directory)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logger.warning(f"Could not remove derived files in {directory}: {exc}")
+    for report_id in report_ids or []:
+        try:
+            (data_dir / "reports" / f"{report_id}.docx").unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning(f"Could not remove report file {report_id}: {exc}")
 
 
 def _get_trash_dir(base_storage_dir: Path) -> Path:

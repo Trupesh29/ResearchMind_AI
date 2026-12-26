@@ -3,9 +3,13 @@
 # For CUDA-enabled environments, install torch with:
 #   uv pip install torch --index-url https://download.pytorch.org/whl/cu124
 torch==2.14.1
-sentence-transformers==6.1.0
+sentence-transformers==6.2.0
 faiss-cpu==1.15.1
 scikit-learn==1.9.1
 numpy>=1.26.0
-transformers>=4.40.0
+# 5.25 also fixes how the claim verifier's tokenizer reads ligatures ("fi", "ff") in PDF text.
+transformers>=5.25.0
 joblib>=1.4.0
+# Indirect dependencies: minimum versions without known security advisories
+filelock>=4.3.0
+setuptools>=84.1.0

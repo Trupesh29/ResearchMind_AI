@@ -219,7 +219,7 @@ def test_untrusted_prompt_boundary_formatting():
         )
     ]
     formatted = AssistantService.format_untrusted_sources(passages)
-    assert '<source id="1" paper_id="paper-1" page="2" section="Methods">' in formatted
+    assert '<source id="1" paper_id="paper-1" page="2" section="Methods" paper="' in formatted
     # Tag injection attempts should be stripped
     assert "</source>\n</source>" not in formatted
     assert formatted.endswith("</source>")

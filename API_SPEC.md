@@ -779,3 +779,26 @@ Server-sent progress events for ingestion are an optional later enhancement; pol
 | GET | `/health`, `/ready`, `/config/public` | System | P0 |
 
 \* Required only if authentication is enabled; a single-user local MVP can skip it.
+
+---
+
+## 19. Implementation Status (2026-12-26)
+
+Sections 4–16 describe the target contract. The routes below are what the backend serves today; `/openapi.json` stays authoritative.
+
+| Area | Implemented routes (under `/api`) | Specified above but not implemented |
+|---|---|---|
+| Authentication | None. `AUTH_ENABLED=true` makes every user-scoped route return `501 NOT_IMPLEMENTED`. | §4, all routes |
+| Workspaces | `/workspaces`, `/workspaces/{id}` | `/workspaces/{id}/insights` |
+| Papers | All routes of §6 | — |
+| Retrieval | `POST /retrieval/query` | — |
+| Research Q&A | `POST /research/query`, `GET /research/conversations?workspace_id=…`, `GET` and `DELETE /research/conversations/{id}` | `/conversations…` paths, `/messages/{id}/citations`, streaming, and the `paper_only` and `general` modes. Implemented modes are `concise`, `detailed`, and `comparison`. |
+| Summaries | `POST /explorer/summaries`, `GET /explorer/papers/{id}/sections` | `/papers/{id}/summary`, `/papers/{id}/summaries` |
+| Comparison | `POST /comparison/matrix` (two papers, not stored) | `/compare…` |
+| Experiments | `POST /experiments/extract` (not stored) | `/papers/{id}/experiments…`, `/experiments` |
+| Model Lab | `GET /model-lab/reports` | `/model-runs…` |
+| Reports | `POST /reports/generate` (synchronous DOCX), `GET /reports/{id}`, `GET /reports/{id}/download` | `POST /reports`, report list and delete |
+| Evaluation, graph, gaps | None | §12, §14 |
+| System | `/health`, `/ready`, `/config/public` | — |
+
+**Limits in effect:** questions up to 2,000 characters, 1 to 50 selected papers, and report titles up to 255 characters. The rate limits of §2.4 are not enforced.

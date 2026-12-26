@@ -6,7 +6,7 @@
 
 ## Overview
 
-ResearchMind AI is designed to analyze academic research papers and technical documents locally with zero loss of provenance. Every factual claim is backed by page-level citations, coordinate-highlighted evidence, and strict abstention when the uploaded evidence does not support an answer.
+ResearchMind AI is designed to analyze academic research papers and technical documents locally with zero loss of provenance. Cited claims link to a source page and a supporting quote shown next to the PDF, and the assistant abstains when the selected papers do not support an answer. The viewer opens the cited page; it does not highlight the cited text inside the PDF.
 
 This repository implements the **Six-Week Local MVP** of ResearchMind AI for evidence-first analysis of text-based PDFs.
 
@@ -14,8 +14,8 @@ This repository implements the **Six-Week Local MVP** of ResearchMind AI for evi
 - **FastAPI Backend & SQLite + Alembic:** Local single-user bootstrap (`local@researchmind.ai`), workspace CRUD, standardized error envelopes (`API_SPEC.md §2.2`), request correlation IDs, path-traversal guards, and 13 Alembic migrations.
 - **PDF Ingestion & Quality Center:** Multi-file upload (`%PDF-` magic-byte & PyMuPDF checks, SHA-256 deduplication, range streaming), database-backed worker with fencing tokens, section detection, token-bounded chunking (`all-MiniLM-L6-v2` tokenizer), and page-level quality flags.
 - **Paired Indexing & Hybrid Retrieval:** Versioned FAISS `IndexFlatIP` (384-dim L2-normalized `all-MiniLM-L6-v2`) + `BM25Okapi` snapshots with per-lookup SHA-256 verification, Reciprocal-Rank Fusion ($k=60$), and anti-starvation paper filtering.
-- **Grounded Research Assistant:** Split PDF/chat workspace (`ResearchAssistantPage.tsx`), untrusted source boundary formatting, extractive grounded answer synthesis, deterministic heuristic claim verification (citation marker, lexical overlap, phrase-bigram, signed numeric/unit, and polarity checks), and calibrated honest abstention.
-- **Research Intelligence, Report Studio & Model Lab:** Multi-style summaries with DB caching, two-paper comparison matrix with comparability warnings, basic experiment extraction, server-side DOCX export (`python-docx`), and Model Lab telemetry for SciCite baselines (`81.62%` test accuracy, `0.7977` macro-F1).
+- **Grounded Research Assistant:** Split PDF/chat workspace (`ResearchAssistantPage.tsx`), untrusted source boundary formatting, extractive grounded answer synthesis by default (hosted providers are optional), claim verification with a local NLI cross-encoder plus numeric and polarity checks, a labelled heuristic fallback when that model is unavailable, and calibrated honest abstention.
+- **Research Intelligence, Report Studio & Model Lab:** Multi-style summaries with DB caching, two-paper comparison matrix with comparability warnings, basic experiment extraction, server-side DOCX export (`python-docx`), and Model Lab reports for SciCite: the TF-IDF + logistic regression baseline reaches `81.62%` test accuracy and `0.7977` macro-F1. The short DistilBERT trial (300 training samples, 1 epoch) did not beat the majority class (`0.2467` validation macro-F1).
 - **Local Packaging & Offline Assets:** Single-command launcher (`scripts/start_local.ps1`) with `CpuProfile=single-thread` and `ModelAssetMode=cache_first` / `offline` / `online`, plus `scripts/prepare_models.py` for pinned asset verification.
 
 ---
@@ -28,7 +28,9 @@ ResearchMind AI/
 │   ├── app/
 │   │   ├── api/           # Endpoints, routers, and dependencies
 │   │   ├── core/          # Configuration, logging, and error envelope handlers
-│   │   └── db/            # Base, models, session factory, and bootstrap
+│   │   ├── db/            # Base, models, session factory, and bootstrap
+│   │   ├── schemas/       # Pydantic request and response models
+│   │   └── services/      # Ingestion, indexing, retrieval, assistant, and reports
 │   ├── migrations/        # Executable Alembic migration scripts
 │   ├── requirements.txt   # Core API dependencies
 │   ├── requirements-ml.txt# Heavyweight ML & vector search packages
@@ -38,16 +40,17 @@ ResearchMind AI/
 │   │   ├── api/           # Typed API client and error handling
 │   │   ├── app/           # App root and client router
 │   │   ├── components/    # Reusable Apple Modern UI & layout components
-│   │   ├── pages/         # Landing, Dashboard, Library, and 404 views
+│   │   ├── pages/         # Dashboard, Library, Quality Center, Explorer, Assistant, Model Lab
 │   │   └── styles/        # DESIGN.md design tokens and global styles
 │   └── package.json
-├── worker/                # Background processing boundary (Week 2)
+├── worker/                # Background processing: extraction, chunking, embedding, indexing
 ├── data/                  # Private file storage (excluded from git)
 │   ├── pdfs/              # Raw uploaded PDFs
 │   ├── indexes/           # FAISS & BM25 indices
 │   ├── models/            # Cached model weights
 │   └── reports/           # Generated DOCX exports
-├── scripts/               # PowerShell setup, startup, and ML check scripts
+├── scripts/               # Setup, startup, model training, evaluation, and acceptance scripts
+│   ├── start_local.ps1    # Single-command launcher (backend, worker, and frontend)
 │   ├── setup_dev.ps1      # Automated setup script
 │   ├── start_backend.ps1  # FastAPI launcher (port 8000)
 │   ├── start_frontend.ps1 # Vite dev launcher (port 5173)
@@ -55,8 +58,8 @@ ResearchMind AI/
 ├── tests/                 # Automated test suites
 │   └── backend/           # Pytest suite (config, models, bootstrap, APIs)
 └── docs/                  # Plans, specifications, and verification evidence
-    ├── PHASE_1_PLAN.md    # Detailed Phase 1 planning & specification reconciliation
-    └── PHASE_1_VERIFICATION.md # Complete verification log & test results
+    ├── RELEASE_WEEK_6.md  # Release notes and acceptance evidence
+    └── PROJECT_AUDIT_2026-12-26.md # Latest audit: findings, fixes, and open decisions
 ```
 
 ---
@@ -131,4 +134,4 @@ powershell -ExecutionPolicy Bypass -File scripts/run_browser_suite.ps1 -RequireW
 ## Scope Boundaries & Known Limitations
 
 - **Text-based PDFs only:** OCR for scanned PDFs, figure/chart understanding, automatic paper discovery, knowledge graphs, multi-user auth, and PDF/CSV report exports are post-MVP future work (`ROADMAP.md`).
-- **Claim verification (local offline MVP):** Without an external LLM judge API key or a pinned, evaluated local NLI cross-encoder, `AssistantService` uses extractive sentence synthesis plus deterministic heuristic checks (citation markers, lexical overlap, phrase bigrams, signed numeric/unit context, and term-level polarity). See `docs/WEEK_4_ACCEPTANCE.md` and `docs/RELEASE_WEEK_6.md`.
+- **Claim verification (local offline MVP):** The default generator is extractive. Claims are checked by a pinned local NLI cross-encoder together with numeric and polarity checks. If that model is not cached, the assistant falls back to deterministic heuristics and labels the answer "Heuristic fallback (not semantically verified)". See `docs/WEEK_4_ACCEPTANCE.md` and `docs/RELEASE_WEEK_6.md`.
