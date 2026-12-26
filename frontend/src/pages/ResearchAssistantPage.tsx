@@ -279,6 +279,26 @@ const FormattedMessageContent: React.FC<{
   );
 };
 
+const SAVED_CONVERSATION_KEY = "researchmind_assistant_conv:";
+
+const readSavedConversation = (workspaceId: string): string | null => {
+  try {
+    return sessionStorage.getItem(SAVED_CONVERSATION_KEY + workspaceId);
+  } catch {
+    return null; // Storage can be blocked by browser privacy settings
+  }
+};
+
+const saveConversation = (workspaceId: string, convId: string | null) => {
+  try {
+    if (convId)
+      sessionStorage.setItem(SAVED_CONVERSATION_KEY + workspaceId, convId);
+    else sessionStorage.removeItem(SAVED_CONVERSATION_KEY + workspaceId);
+  } catch {
+    // Storage can be blocked by browser privacy settings
+  }
+};
+
 export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
   onNavigate,
 }) => {
@@ -452,6 +472,13 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
           return;
         }
         setConversations(convs);
+        // A question sent before this list arrived owns the chat pane.
+        if (!activeConversationIdRef.current && !isSubmittingQueryRef.current) {
+          const savedConvId = readSavedConversation(selectedWorkspaceId);
+          if (savedConvId && convs.some((c) => c.id === savedConvId)) {
+            setActiveConversationId(savedConvId);
+          }
+        }
       })
       .catch((err) => {
         if (
@@ -523,6 +550,11 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
     setSelectedPaperIds([]);
     setConversations([]);
     setSelectedWorkspaceId(workspaceId);
+    try {
+      localStorage.setItem("researchmind_selected_workspace_id", workspaceId);
+    } catch {
+      // Ignore storage errors
+    }
   };
 
   // Assistant QA Submission
@@ -574,6 +606,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
       if (!requestConversationId) {
         activeConversationIdRef.current = resp.conversation_id;
         setActiveConversationId(resp.conversation_id);
+        saveConversation(requestWorkspaceId, resp.conversation_id);
         // Refresh conversations list
         const refreshConvReqId = ++conversationsRequestIdRef.current;
         assistantApi
@@ -650,6 +683,13 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
     }
   };
 
+  const handleSelectConversation = (convId: string | null) => {
+    setActiveConversationId(convId);
+    saveConversation(selectedWorkspaceId, convId);
+    setChatMessages([]);
+    setAssistantError(null);
+  };
+
   const handleDeleteConversation = async (
     convId: string,
     e: React.MouseEvent,
@@ -660,8 +700,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
       await assistantApi.deleteConversation(convId);
       setConversations((prev) => prev.filter((c) => c.id !== convId));
       if (activeConversationId === convId) {
-        setActiveConversationId(null);
-        setChatMessages([]);
+        handleSelectConversation(null);
       }
     } catch (err) {
       console.error("Failed to delete conversation", err);
@@ -1470,7 +1509,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                   <select
                     value={activeConversationId || ""}
                     onChange={(e) =>
-                      setActiveConversationId(e.target.value || null)
+                      handleSelectConversation(e.target.value || null)
                     }
                     style={{
                       fontSize: "12px",

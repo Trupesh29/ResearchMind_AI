@@ -94,6 +94,8 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
   const [isLoadingMoreChunks, setIsLoadingMoreChunks] =
     useState<boolean>(false);
   const [sections, setSections] = useState<SectionItem[]>([]);
+  const [isLoadingInspection, setIsLoadingInspection] =
+    useState<boolean>(false);
   const [inspectionError, setInspectionError] = useState<string | null>(null);
 
   // Tab state
@@ -134,6 +136,12 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
 
   useEffect(() => {
     currentPaperIdRef.current = selectedPaperId;
+    // Inspection data belongs to one paper; never show it under another.
+    setStatusData(null);
+    setChunks([]);
+    setTotalChunks(0);
+    setNextChunkCursor(null);
+    setSections([]);
   }, [selectedPaperId]);
 
   // Handle workspace change with full state fencing & cancellation
@@ -393,15 +401,11 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
   // 5. Fetch Inspection Data for Selected Paper
   const loadInspectionData = useCallback(
     async (isPolling: boolean = false) => {
-      if (!selectedPaperId) {
-        setStatusData(null);
-        setChunks([]);
-        setSections([]);
-        return;
-      }
+      if (!selectedPaperId) return;
 
       const reqId = ++activeReqRef.current;
       if (!isPolling) {
+        setIsLoadingInspection(true);
         setInspectionError(null);
       }
 
@@ -474,6 +478,10 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
               loadInspectionData(true);
             }, 2000);
           }
+        }
+      } finally {
+        if (reqId === activeReqRef.current) {
+          setIsLoadingInspection(false);
         }
       }
     },
@@ -1231,7 +1239,8 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
                 cursor: "pointer",
               }}
             >
-              Chunks ({totalChunks})
+              Chunks (
+              {isLoadingInspection && totalChunks === 0 ? "…" : totalChunks})
             </button>
             <button
               role="tab"
@@ -1378,7 +1387,11 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
                       <option value="">All Sections</option>
                       {sections.map((s) => (
                         <option key={s.id} value={s.section}>
-                          {s.section}
+                          {s.section === "unknown"
+                            ? "Unheaded Body"
+                            : s.section === "body"
+                              ? "Document Body"
+                              : s.section}
                         </option>
                       ))}
                     </select>
@@ -1416,12 +1429,47 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
                 </div>
 
                 <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
-                  Loaded {chunks.length} of {totalChunks} chunks
+                  {isLoadingInspection && chunks.length === 0
+                    ? "Loading chunks..."
+                    : `Loaded ${chunks.length} of ${totalChunks} chunks`}
                 </span>
               </div>
 
+              {sections.length > 0 &&
+                sections.every(
+                  (s) => s.section === "unknown" || s.section === "body",
+                ) && (
+                  <div
+                    style={{
+                      padding: "10px 14px",
+                      borderRadius: "var(--r-md)",
+                      background: "var(--surface-soft)",
+                      border: "1px solid var(--hairline)",
+                      fontSize: "12px",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    No explicit section headings were detected in this PDF; all
+                    chunks belong to the unheaded document body.
+                  </div>
+                )}
+
               {/* Chunks List */}
-              {filteredChunks.length === 0 ? (
+              {isLoadingInspection && chunks.length === 0 ? (
+                <Card elevation={1}>
+                  <div
+                    role="status"
+                    style={{
+                      padding: "32px",
+                      textAlign: "center",
+                      color: "var(--text-muted)",
+                      fontSize: "14px",
+                    }}
+                  >
+                    Loading extracted chunks...
+                  </div>
+                </Card>
+              ) : filteredChunks.length === 0 ? (
                 <Card elevation={1}>
                   <div
                     style={{
@@ -1482,7 +1530,11 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
                                   color: "var(--text-primary)",
                                 }}
                               >
-                                {c.section || "Body"}
+                                {c.section === "unknown"
+                                  ? "Unheaded Body"
+                                  : c.section === "body"
+                                    ? "Document Body"
+                                    : c.section || "Document Body"}
                               </span>
                               <span
                                 style={{
