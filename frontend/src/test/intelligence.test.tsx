@@ -168,6 +168,33 @@ describe("Week 5 Research Intelligence UI Suite", () => {
     });
   });
 
+  it("defaults Explorer to a ready paper when a newer upload is still processing", async () => {
+    vi.spyOn(client.api, "listPapers").mockResolvedValue({
+      items: [
+        {
+          ...mockPaper,
+          id: "paper-processing",
+          title: "Still Processing",
+          status: "processing",
+        },
+        mockPaper,
+      ],
+      next_cursor: null,
+      total_count: 2,
+    });
+    render(<ResearchExplorerPage onNavigate={vi.fn()} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: /Multi-Style Summaries/i }),
+    );
+
+    const option = await screen.findByRole("option", {
+      name: "Attention Is All You Need",
+    });
+    expect((option.closest("select") as HTMLSelectElement).value).toBe(
+      "paper-test-1",
+    );
+  });
+
   it("renders ModelLabPage with live held-out test evaluation metrics and confusion matrix", async () => {
     render(<ModelLabPage onNavigate={vi.fn()} />);
 

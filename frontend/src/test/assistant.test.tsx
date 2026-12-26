@@ -54,6 +54,7 @@ describe("ResearchAssistantPage Split Workspace & Grounded Chat", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
+    sessionStorage.clear();
     localStorage.setItem("selected_workspace_id", "ws-test-1");
 
     vi.spyOn(client.api, "listAllWorkspaces").mockResolvedValue([
@@ -638,6 +639,112 @@ describe("ResearchAssistantPage Split Workspace & Grounded Chat", () => {
       expect(banner).toHaveTextContent(
         /"Sparse attention \[2\] reduces memory usage on long sequences\."/i,
       );
+    });
+  });
+
+  describe("conversation persistence", () => {
+    const savedKey = (wsId: string) => `researchmind_assistant_conv:${wsId}`;
+    const conversation = (id: string, wsId: string) => ({
+      id,
+      workspace_id: wsId,
+      title: `Title ${id}`,
+      message_count: 2,
+      created_at: "2026-10-16T10:00:00Z",
+      updated_at: "2026-10-16T10:05:00Z",
+    });
+    const conversationSelect = async () =>
+      (await screen.findByRole("option", { name: "New Conversation" })).closest(
+        "select",
+      ) as HTMLSelectElement;
+
+    it("restores the saved conversation after a reload", async () => {
+      sessionStorage.setItem(savedKey("ws-test-1"), "conv-1");
+      render(<ResearchAssistantPage onNavigate={onNavigateMock} />);
+
+      expect(
+        await screen.findByText("What is self-attention?"),
+      ).toBeInTheDocument();
+      expect((await conversationSelect()).value).toBe("conv-1");
+    });
+
+    it("keeps each workspace's saved conversation when switching workspaces", async () => {
+      vi.spyOn(client.api, "listAllWorkspaces").mockResolvedValue([
+        mockWorkspace,
+        { ...mockWorkspace, id: "ws-test-2", name: "Biology Workspace" },
+      ]);
+      vi.spyOn(client.assistantApi, "listConversations").mockImplementation(
+        async (wsId: string) => [
+          conversation(wsId === "ws-test-2" ? "conv-bio" : "conv-1", wsId),
+        ],
+      );
+      sessionStorage.setItem(savedKey("ws-test-1"), "conv-1");
+      sessionStorage.setItem(savedKey("ws-test-2"), "conv-bio");
+      render(<ResearchAssistantPage onNavigate={onNavigateMock} />);
+      await screen.findByText("What is self-attention?");
+
+      fireEvent.change(
+        document.getElementById("assistant-ws-select") as HTMLSelectElement,
+        { target: { value: "ws-test-2" } },
+      );
+
+      await waitFor(() =>
+        expect(client.assistantApi.getConversation).toHaveBeenCalledWith(
+          "conv-bio",
+        ),
+      );
+      expect(sessionStorage.getItem(savedKey("ws-test-1"))).toBe("conv-1");
+      expect(sessionStorage.getItem(savedKey("ws-test-2"))).toBe("conv-bio");
+    });
+
+    it("starts New Conversation empty and does not restore the old one on reload", async () => {
+      sessionStorage.setItem(savedKey("ws-test-1"), "conv-1");
+      const view = render(
+        <ResearchAssistantPage onNavigate={onNavigateMock} />,
+      );
+      await screen.findByText("What is self-attention?");
+
+      fireEvent.change(await conversationSelect(), { target: { value: "" } });
+      expect(
+        screen.queryByText("What is self-attention?"),
+      ).not.toBeInTheDocument();
+
+      view.unmount();
+      render(<ResearchAssistantPage onNavigate={onNavigateMock} />);
+      expect((await conversationSelect()).value).toBe("");
+      expect(
+        screen.queryByText("What is self-attention?"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("does not let a late conversation list replace a question already in flight", async () => {
+      sessionStorage.setItem(savedKey("ws-test-1"), "conv-1");
+      let resolveList!: (value: ReturnType<typeof conversation>[]) => void;
+      vi.spyOn(client.assistantApi, "listConversations").mockReturnValue(
+        new Promise((resolve) => {
+          resolveList = resolve;
+        }),
+      );
+      vi.spyOn(client.assistantApi, "query").mockReturnValue(
+        new Promise(() => {}),
+      );
+      render(<ResearchAssistantPage onNavigate={onNavigateMock} />);
+      await waitFor(() =>
+        expect(document.querySelectorAll("input[type='checkbox']").length).toBe(
+          2,
+        ),
+      );
+
+      const input = screen.getByPlaceholderText(/Ask/i);
+      fireEvent.change(input, { target: { value: "How is it trained?" } });
+      fireEvent.submit(input.closest("form") as HTMLFormElement);
+      await waitFor(() =>
+        expect(client.assistantApi.query).toHaveBeenCalledTimes(1),
+      );
+      resolveList([conversation("conv-1", "ws-test-1")]);
+
+      expect((await conversationSelect()).value).toBe("");
+      expect(client.assistantApi.getConversation).not.toHaveBeenCalled();
+      expect(screen.getByText("How is it trained?")).toBeInTheDocument();
     });
   });
 });

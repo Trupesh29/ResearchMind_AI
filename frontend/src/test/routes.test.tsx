@@ -307,6 +307,41 @@ describe("Role-Specific Route and Page Separation Suite", () => {
     });
   });
 
+  it("never shows the previous paper's chunks while the next paper loads", async () => {
+    vi.spyOn(client.api, "listPapers").mockResolvedValue({
+      items: [
+        mockPaper,
+        { ...mockPaper, id: "paper-test-2", title: "Second Paper" },
+      ],
+      next_cursor: null,
+      total_count: 2,
+    });
+    const firstPaperChunks = await client.api.getPaperChunks("paper-test-1");
+    vi.spyOn(client.api, "getPaperChunks").mockImplementation((paperId) =>
+      paperId === "paper-test-1"
+        ? Promise.resolve(firstPaperChunks)
+        : new Promise(() => {}),
+    );
+    window.history.pushState({}, "", "/quality?paper=paper-test-1");
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("tab", { name: /Chunks \(1\)/i }));
+    expect(
+      await screen.findByText(/dominant sequence transduction/i),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Select Research Paper"), {
+      target: { value: "paper-test-2" },
+    });
+
+    expect(
+      await screen.findByText("Loading extracted chunks..."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/dominant sequence transduction/i),
+    ).not.toBeInTheDocument();
+  });
+
   it("displays honest error state when deep-linked paper does not exist", async () => {
     window.history.pushState({}, "", "/quality?paper=non-existent-id");
     render(<App />);
@@ -330,7 +365,9 @@ describe("Role-Specific Route and Page Separation Suite", () => {
       expect(
         screen.queryByText(/Planned.*Phase|Active.*Phase/i),
       ).not.toBeInTheDocument();
-      expect(screen.getByText(/Two-Paper Comparison/i)).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: /Two-Paper Comparison/i }),
+      ).toBeInTheDocument();
       expect(screen.getByText(/Hybrid Index Retrieval/i)).toBeInTheDocument();
     });
   });

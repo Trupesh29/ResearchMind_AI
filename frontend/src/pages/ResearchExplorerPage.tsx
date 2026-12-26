@@ -101,11 +101,15 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
           }
           if (cancelled) return;
           if (allPapers.length > 0) {
-            setPapers(allPapers);
-            setSelectedPaperId(allPapers[0].id);
-            const sameWsPaperB = allPapers
+            const orderedPapers = [
+              ...allPapers.filter((p) => p.status === "ready"),
+              ...allPapers.filter((p) => p.status !== "ready"),
+            ];
+            setPapers(orderedPapers);
+            setSelectedPaperId(orderedPapers[0].id);
+            const sameWsPaperB = orderedPapers
               .slice(1)
-              .find((p) => p.workspace_id === allPapers[0].workspace_id);
+              .find((p) => p.workspace_id === orderedPapers[0].workspace_id);
             setSelectedPaperBId(sameWsPaperB?.id || "");
             if (failures.length > 0) {
               setDiscoveryWarning(
@@ -368,7 +372,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
             citations.
           </p>
         </div>
-        <div style={{ display: "flex", gap: "10px" }}>
+        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
           <Button variant="ink" onClick={() => onNavigate("/library")}>
             <BookOpen size={16} />
             <span>Paper Library</span>
@@ -460,6 +464,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
         style={{
           display: "flex",
           gap: "8px",
+          flexWrap: "wrap",
           borderBottom: "1px solid var(--hairline)",
           paddingBottom: "8px",
         }}
@@ -515,7 +520,8 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+              gridTemplateColumns:
+                "repeat(auto-fit, minmax(min(260px, 100%), 1fr))",
               gap: "20px",
             }}
           >
@@ -699,10 +705,10 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                 margin: "0 0 16px 0",
               }}
             >
-              The backend embedding pipeline (all-MiniLM-L6-v2, 384 dimensions)
-              and paired index publication (FAISS + BM25) are fully operational.
-              The frontend exploration view is scheduled for implementation once
-              multi-paper citation synthesis contracts are finalized.
+              The backend embedding pipeline (all-MiniLM-L6-v2, 384 dimensions),
+              paired index publication (FAISS + BM25), multi-style summaries,
+              two-paper comparison, experiment extraction, and DOCX report
+              export are operational.
             </p>
             <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
               <Button
@@ -836,7 +842,8 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "1fr 340px",
+                gridTemplateColumns:
+                  "repeat(auto-fit, minmax(min(280px, 100%), 1fr))",
                 gap: "20px",
               }}
             >
@@ -1461,7 +1468,8 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                 <div
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+                    gridTemplateColumns:
+                      "repeat(auto-fit, minmax(min(260px, 100%), 1fr))",
                     gap: "16px",
                   }}
                 >
