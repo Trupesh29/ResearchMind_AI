@@ -489,7 +489,7 @@ def test_summary_cache_invalidated_on_config_version_change(
     # Monkeypatch CONFIG_VERSION to simulate algorithm/prompt evolution
     import backend.app.services.intelligence_service as intel_srv
 
-    monkeypatch.setattr(intel_srv, "SUMMARY_CONFIG_VERSION", "3.0")
+    monkeypatch.setattr(intel_srv, "SUMMARY_CONFIG_VERSION", f"{intel_srv.SUMMARY_CONFIG_VERSION}-next")
 
     resp3 = client.post(
         "/api/explorer/summaries",
@@ -802,3 +802,273 @@ def test_experiment_metric_sentence_ending_period_captured(db_session: Session):
     resp = extract_experiments(db_session, paper.id, user_id)
     assert len(resp.experiments) == 1
     assert resp.experiments[0].metrics[0].value == "92.5"
+
+
+def test_comparison_ignores_generic_tokens_and_short_numbers(db_session: Session):
+    """Generic words like '1', 'can', 'code', 'https', 'available' must not make unrelated papers comparable."""
+    from backend.app.db.models import Chunk, Paper
+    from backend.app.services.intelligence_service import compare_papers
+
+    user_id = _get_user_id(db_session)
+    ws = Workspace(id="ws-gen-ov", user_id=user_id, name="Generic Overlap Test")
+    p1 = Paper(
+        id="p-gen-1",
+        workspace_id=ws.id,
+        title="Citation Intent Classification",
+        original_filename="cohan.pdf",
+        storage_path="cohan.pdf",
+        size_bytes=1024,
+        sha256=uuid.uuid4().hex,
+        page_count=1,
+        status="ready",
+        current_run_id="r1",
+        published_run_id="r1",
+    )
+    p2 = Paper(
+        id="p-gen-2",
+        workspace_id=ws.id,
+        title="Dense Passage Retrieval",
+        original_filename="dpr.pdf",
+        storage_path="dpr.pdf",
+        size_bytes=1024,
+        sha256=uuid.uuid4().hex,
+        page_count=1,
+        status="ready",
+        current_run_id="r2",
+        published_run_id="r2",
+    )
+    db_session.add_all([ws, p1, p2])
+    db_session.add_all(
+        [
+            Chunk(
+                id="ch-gen-1",
+                paper_id=p1.id,
+                run_id="r1",
+                chunk_index=0,
+                text="1. Our code is available at https://github.com/allenai/scicite and can classify citation intents.",
+                token_count=16,
+                page_start=1,
+                page_end=1,
+                section="methodology",
+            ),
+            Chunk(
+                id="ch-gen-2",
+                paper_id=p2.id,
+                run_id="r2",
+                chunk_index=0,
+                text="1. Our code is available at https://github.com/facebookresearch/DPR and can retrieve Wikipedia passages.",
+                token_count=16,
+                page_start=1,
+                page_end=1,
+                section="methodology",
+            ),
+        ]
+    )
+    db_session.commit()
+
+    resp = compare_papers(db_session, ws.id, p1.id, p2.id, user_id)
+    meth = next(d for d in resp.dimensions if d.dimension_id == "methodology")
+    assert meth.comparable_status == "non_comparable"
+    assert "code" not in meth.synthesis_notes.lower()
+    assert "can" not in meth.synthesis_notes.lower().split("shared")[0]
+
+
+def test_summary_filters_front_matter_metadata_and_abbreviations(db_session: Session):
+    """Cached/generated summaries must skip title/author/Vol. metadata fragments and use complete prose."""
+    from backend.app.db.models import Chunk, Paper
+    from backend.app.services.intelligence_service import SUMMARY_CONFIG_VERSION, generate_paper_summary
+
+    assert SUMMARY_CONFIG_VERSION == "3.0"
+    user_id = _get_user_id(db_session)
+    ws = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="MetaFilterWS")
+    paper = Paper(
+        id=str(uuid.uuid4()),
+        workspace_id=ws.id,
+        title="The current state of open access",
+        original_filename="oa.pdf",
+        storage_path="oa.pdf",
+        size_bytes=1024,
+        sha256=uuid.uuid4().hex,
+        page_count=4,
+        status="ready",
+        current_run_id="r1",
+        published_run_id="r1",
+    )
+    db_session.add_all([ws, paper])
+    db_session.add(
+        Chunk(
+            id="ch-oa-1",
+            paper_id=paper.id,
+            run_id="r1",
+            chunk_index=0,
+            text=(
+                "The current state of open access\n\n"
+                "Shigeki SUGITA (Kyoto University Library)\n\n"
+                "(This article was published in the journal of Information Science and Technology Association, "
+                "Vol. 75, No. 9 (2025) (Special feature: Open Science).)\n\n"
+                "From the standpoint of a university librarian who has been involved in institutional repositories, "
+                "I would like to offer a personal reflection on scholarly communication."
+            ),
+            token_count=60,
+            page_start=1,
+            page_end=1,
+            section="unknown",
+        )
+    )
+    db_session.commit()
+
+    resp = generate_paper_summary(db_session, paper.id, "simple", user_id)
+    assert "Vol." not in resp.overview
+    assert "SUGITA" not in resp.overview
+    assert "university librarian" in resp.overview
+    assert len(resp.points) == 1
+    assert "Vol." not in resp.points[0].content
+    assert "Unknown" not in resp.points[0].heading
+    assert "General Body" in resp.points[0].heading
+
+
+def _add_single_chunk_paper(db_session: Session, *, title: str, text: str, section: str = "abstract"):
+    from backend.app.db.models import Chunk, Paper
+
+    ws = Workspace(id=str(uuid.uuid4()), user_id=_get_user_id(db_session), name=f"WS {uuid.uuid4().hex[:8]}")
+    paper = Paper(
+        id=str(uuid.uuid4()),
+        workspace_id=ws.id,
+        title=title,
+        original_filename="paper.pdf",
+        storage_path="paper.pdf",
+        size_bytes=1024,
+        sha256=uuid.uuid4().hex,
+        page_count=1,
+        status="ready",
+        current_run_id="r1",
+        published_run_id="r1",
+    )
+    db_session.add_all([ws, paper])
+    db_session.add(
+        Chunk(
+            id=str(uuid.uuid4()),
+            paper_id=paper.id,
+            run_id="r1",
+            chunk_index=0,
+            text=text,
+            token_count=40,
+            page_start=1,
+            page_end=1,
+            section=section,
+        )
+    )
+    db_session.commit()
+    return paper
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Trends appear in Figs. 3 and 4 for all settings. Later runs agree.",
+            ["Trends appear in Figs. 3 and 4 for all settings.", "Later runs agree."],
+        ),
+        ("The answer is no. This sentence stands alone.", ["The answer is no.", "This sentence stands alone."]),
+        ("It ran in Vol. 75, No. 9 of the journal.", ["It ran in Vol. 75, No. 9 of the journal."]),
+        ("(Published as a special feature.) We study access.", ["(Published as a special feature.)", "We study access."]),
+        (
+            "Earlier work (Smith et al.) reports the same effect.",
+            ["Earlier work (Smith et al.) reports the same effect."],
+        ),
+    ],
+)
+def test_summary_sentence_boundaries(text: str, expected: list[str]):
+    from backend.app.services.intelligence_service import _split_summary_sentences
+
+    assert _split_summary_sentences(text) == expected
+
+
+def test_summary_keeps_prose_that_opens_with_the_paper_title(db_session: Session):
+    """Only front matter (title followed by authors) is dropped, not a sentence about the titled method."""
+    from backend.app.services.intelligence_service import generate_paper_summary
+
+    prose = "Dense passage retrieval outperforms sparse baselines by a wide margin on open-domain benchmarks."
+    paper = _add_single_chunk_paper(
+        db_session, title="Dense Passage Retrieval", text=f"Dense Passage Retrieval Vladimir Karpukhin and Barlas Oguz. {prose}"
+    )
+
+    resp = generate_paper_summary(db_session, paper.id, "simple", _get_user_id(db_session))
+    assert resp.overview == prose
+    assert resp.points[0].content == prose
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["We test it. It works well. Error falls.", "\u672c\u7a3f\u3067\u306f\u30aa\u30fc\u30d7\u30f3\u30a2\u30af\u30bb\u30b9\u306e\u73fe\u72b6\u3092\u8ff0\u3079\u308b\u3002"],
+    ids=["short-sentences", "unspaced-script"],
+)
+def test_summary_keeps_cited_evidence_when_every_sentence_is_filtered(db_session: Session, text: str):
+    from backend.app.services.intelligence_service import generate_paper_summary
+
+    paper = _add_single_chunk_paper(db_session, title="Compact Paper", text=text)
+    for style in ("simple", "technical", "methodology", "results"):
+        resp = generate_paper_summary(db_session, paper.id, style, _get_user_id(db_session))
+        assert len(resp.points) == 1
+        assert resp.points[0].citations[0].quote in text
+        assert resp.overview in text
+
+
+def test_summary_citation_quote_is_not_cut_mid_word(db_session: Session):
+    from backend.app.services.intelligence_service import generate_paper_summary
+
+    sentence = (
+        "We evaluate the retriever on five open-domain question answering collections and report that "
+        "it consistently improves passage recall over strong lexical systems."
+    )
+    assert len(sentence) > 120
+    paper = _add_single_chunk_paper(db_session, title="Compact Paper", text=sentence)
+    for style in ("simple", "technical", "methodology", "results"):
+        resp = generate_paper_summary(db_session, paper.id, style, _get_user_id(db_session))
+        assert resp.points[0].citations[0].quote == sentence
+
+
+def test_comparison_counts_acronyms_and_alphanumeric_terms(db_session: Session):
+    """BM25, DPR and T5 are topical evidence; word2vec must not be reported as the fragment 'word'."""
+    from backend.app.db.models import Chunk, Paper
+    from backend.app.services.intelligence_service import compare_papers
+
+    paper_a = _add_single_chunk_paper(
+        db_session,
+        title="Retriever Study",
+        text="DPR is scored against BM25 with T5 and word2vec.",
+        section="methodology",
+    )
+    paper_b = Paper(
+        id=str(uuid.uuid4()),
+        workspace_id=paper_a.workspace_id,
+        title="Reader Study",
+        original_filename="reader.pdf",
+        storage_path="reader.pdf",
+        size_bytes=1024,
+        sha256=uuid.uuid4().hex,
+        page_count=1,
+        status="ready",
+        current_run_id="r2",
+        published_run_id="r2",
+    )
+    db_session.add(paper_b)
+    db_session.add(
+        Chunk(
+            id=str(uuid.uuid4()),
+            paper_id=paper_b.id,
+            run_id="r2",
+            chunk_index=0,
+            text="Our reader feeds BM25 or DPR passages into T5 instead of word2vec.",
+            token_count=16,
+            page_start=1,
+            page_end=1,
+            section="methodology",
+        )
+    )
+    db_session.commit()
+
+    resp = compare_papers(db_session, paper_a.workspace_id, paper_a.id, paper_b.id, _get_user_id(db_session))
+    methodology = next(d for d in resp.dimensions if d.dimension_id == "methodology")
+    assert methodology.comparable_status == "comparable"
+    assert methodology.synthesis_notes.endswith("shared topical terms: bm25, dpr, t5.")

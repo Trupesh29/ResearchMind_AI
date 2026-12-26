@@ -293,6 +293,25 @@ def section_pages(pages_data: list[dict[str, Any]]) -> list[SectionResult]:
 
     flush_current()
 
+    # If the entire document has prose but zero detected headings, classify it as 'body' rather than 'unknown'
+    if (
+        len(sections) == 1
+        and sections[0].section == "unknown"
+        and sections[0].heading is None
+        and sections[0].text
+    ):
+        sections[0] = SectionResult(
+            section_index=sections[0].section_index,
+            section="body",
+            heading=None,
+            page_start=sections[0].page_start,
+            page_end=sections[0].page_end,
+            text=sections[0].text,
+            block_ids=sections[0].block_ids,
+            block_spans=sections[0].block_spans,
+            is_reference=sections[0].is_reference,
+        )
+
     # If document had no text or only headings with no content, ensure at least one section if blocks exist
     if not sections and pages_data:
         sections.append(

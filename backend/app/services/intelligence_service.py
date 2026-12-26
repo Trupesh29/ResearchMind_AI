@@ -161,7 +161,68 @@ def get_paper_sections(db: Session, paper_id: str, user_id: str) -> PaperSection
     )
 
 
-SUMMARY_CONFIG_VERSION = "2.0"
+SUMMARY_CONFIG_VERSION = "3.0"
+
+
+_ABBREV_SENT_GUARD = re.compile(
+    r"\b(?:(?i:vol|pp|figs?|eqs?|secs?|ch|dr|prof|sr|jr|st|vs|cf|approx|et\s+al|e\.g|i\.e|u\.s)|[A-Z])\.$"
+)
+_NUMBER_ABBREV_GUARD = re.compile(r"\bno\.$", re.IGNORECASE)
+# A closing bracket or quote may follow the terminator, as in "(Published 2025.) We study ...".
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|(?<=[.!?][)\]\"'”’])\s+(?=[^\Wa-z_]|[\"“(\[])")
+
+
+def _split_summary_sentences(text: str) -> list[str]:
+    """Normalize whitespace and split into complete sentences without breaking on abbreviations."""
+    normalized = re.sub(r"\s+", " ", text or "").strip()
+    if not normalized:
+        return []
+    raw_parts = _SENTENCE_BREAK.split(normalized)
+    merged: list[str] = []
+    for part in raw_parts:
+        part = part.strip()
+        if not part:
+            continue
+        if merged and (
+            _ABBREV_SENT_GUARD.search(merged[-1])
+            or (part[0].isdigit() and _NUMBER_ABBREV_GUARD.search(merged[-1]))
+        ):
+            merged[-1] = f"{merged[-1]} {part}"
+        else:
+            merged.append(part)
+    return merged
+
+
+def _is_metadata_or_fragment(sentence: str, resolved_title: str) -> bool:
+    """Return True for front-matter metadata, publication notes, or incomplete fragments."""
+    s = sentence.strip()
+    if len(s) < 35 or len(s.split()) < 6:
+        return True
+    if s[0].islower():
+        return True
+    lowered = s.lower()
+    if re.search(
+        r"(?:\((?:this article was published in|published in|preprint)\b|\barxiv:\d{4}\.\d+|\bdoi:\s*10\.|all rights reserved|©)",
+        lowered,
+    ):
+        return True
+    if re.search(r"\bvol\.\s*\d+.*\bno\.\s*\d+", lowered):
+        return True
+    if resolved_title and len(resolved_title) >= 8 and lowered.startswith(resolved_title.lower()):
+        # Authors or a subtitle follow a title in front matter; running prose continues in lowercase.
+        return not s[len(resolved_title) :].lstrip()[:1].islower()
+    return False
+
+
+def _select_summary_sentences(text: str, resolved_title: str) -> list[str]:
+    return [s for s in _split_summary_sentences(text) if not _is_metadata_or_fragment(s, resolved_title)]
+
+
+def _format_summary_section(section: str) -> str:
+    cleaned = (section or "").strip().lower()
+    if not cleaned or cleaned == "unknown":
+        return "General Body"
+    return cleaned.replace("_", " ").capitalize()
 
 
 def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user_id: str) -> PaperSummaryResponse:
@@ -208,14 +269,21 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
         except Exception:
             pass  # regenerate if corrupt or stale
 
+    def _pick_usable_chunks(candidates: list[Chunk], limit: int) -> list[tuple[Chunk, list[str]]]:
+        # Prefer filtered prose, then widen the search; unfiltered text is better than an uncited, empty summary.
+        for pool, select_sentences in (
+            (candidates, lambda text: _select_summary_sentences(text, resolved_title)),
+            (chunks, lambda text: _select_summary_sentences(text, resolved_title)),
+            (candidates, _split_summary_sentences),
+        ):
+            picked = [(c, sents) for c in pool if (sents := select_sentences(c.text))]
+            if picked:
+                return picked[:limit]
+        return []
+
     def _extract_overview(sel_chunks: list[Chunk], default_tag: str) -> str:
-        for c in sel_chunks:
-            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", c.text) if len(s.strip()) > 35]
-            if sents:
-                return sents[0]
-        if sel_chunks and sel_chunks[0].text:
-            return sel_chunks[0].text[:180].strip()
-        return f"{default_tag} overview of {resolved_title}."
+        picked = _pick_usable_chunks(sel_chunks, 1)
+        return picked[0][1][0] if picked else f"{default_tag} overview of {resolved_title}."
 
     # Build structured summary points based on style
     points: list[SummaryPoint] = []
@@ -225,18 +293,18 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
         # Pull from abstract/introduction/conclusion
         rel_chunks = [c for c in chunks if any(k in c.section.lower() for k in ["abstract", "intro", "conclusion"])]
         if not rel_chunks:
-            rel_chunks = chunks[:3]
+            rel_chunks = chunks[:5]
 
         overview = _extract_overview(rel_chunks, "Executive")
 
-        for idx, chunk in enumerate(rel_chunks[:3], start=1):
-            sentences = [s.strip() for s in re.split(r"[.!?]\s+", chunk.text) if len(s.strip()) > 30]
-            lead = sentences[0] if sentences else chunk.text[:120]
-            quote = sentences[0] if sentences else chunk.text[:80]
+        for idx, (chunk, sentences) in enumerate(_pick_usable_chunks(rel_chunks, 3), start=1):
+            lead = sentences[0]
+            quote = sentences[0]
+            sec_label = _format_summary_section(chunk.section)
             points.append(
                 SummaryPoint(
                     point_id=idx,
-                    heading=f"Key Finding {idx}: {chunk.section.replace('_', ' ').capitalize()}",
+                    heading=f"Key Finding {idx}: {sec_label}",
                     content=lead,
                     citations=[
                         SummaryCitation(
@@ -244,7 +312,7 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
                             paper_id=paper.id,
                             paper_title=paper.title,
                             page_number=chunk.page_start,
-                            section_title=chunk.section.replace("_", " ").capitalize(),
+                            section_title=sec_label,
                             quote=quote,
                         )
                     ],
@@ -258,18 +326,18 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
             if any(k in c.section.lower() for k in ["method", "architecture", "model", "approach", "formulation"])
         ]
         if not tech_chunks:
-            tech_chunks = chunks[:4]
+            tech_chunks = chunks[:6]
 
         overview = _extract_overview(tech_chunks, "Technical")
 
-        for idx, chunk in enumerate(tech_chunks[:4], start=1):
-            sentences = [s.strip() for s in re.split(r"[.!?]\s+", chunk.text) if len(s.strip()) > 30]
-            body = " ".join(sentences[:2]) if len(sentences) >= 2 else chunk.text[:150]
-            quote = sentences[0] if sentences else chunk.text[:90]
+        for idx, (chunk, sentences) in enumerate(_pick_usable_chunks(tech_chunks, 4), start=1):
+            body = " ".join(sentences[:2])
+            quote = sentences[0]
+            sec_label = _format_summary_section(chunk.section)
             points.append(
                 SummaryPoint(
                     point_id=idx,
-                    heading=f"Technical Pillar {idx}: {chunk.section.replace('_', ' ').capitalize()} Specification",
+                    heading=f"Technical Pillar {idx}: {sec_label} Specification",
                     content=body,
                     citations=[
                         SummaryCitation(
@@ -277,7 +345,7 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
                             paper_id=paper.id,
                             paper_title=paper.title,
                             page_number=chunk.page_start,
-                            section_title=chunk.section.replace("_", " ").capitalize(),
+                            section_title=sec_label,
                             quote=quote,
                         )
                     ],
@@ -291,14 +359,14 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
             if any(k in c.section.lower() for k in ["method", "experiment", "dataset", "setup", "training"])
         ]
         if not method_chunks:
-            method_chunks = chunks[1:4] if len(chunks) >= 4 else chunks
+            method_chunks = chunks[1:6] if len(chunks) >= 4 else chunks
 
         overview = _extract_overview(method_chunks, "Methodological")
 
-        for idx, chunk in enumerate(method_chunks[:3], start=1):
-            sentences = [s.strip() for s in re.split(r"[.!?]\s+", chunk.text) if len(s.strip()) > 30]
-            body = sentences[0] if sentences else chunk.text[:140]
-            quote = sentences[0] if sentences else chunk.text[:80]
+        for idx, (chunk, sentences) in enumerate(_pick_usable_chunks(method_chunks, 3), start=1):
+            body = sentences[0]
+            quote = sentences[0]
+            sec_label = _format_summary_section(chunk.section)
             points.append(
                 SummaryPoint(
                     point_id=idx,
@@ -310,7 +378,7 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
                             paper_id=paper.id,
                             paper_title=paper.title,
                             page_number=chunk.page_start,
-                            section_title=chunk.section.replace("_", " ").capitalize(),
+                            section_title=sec_label,
                             quote=quote,
                         )
                     ],
@@ -324,14 +392,14 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
             if any(k in c.section.lower() for k in ["result", "eval", "table", "finding", "discussion"])
         ]
         if not res_chunks:
-            res_chunks = chunks[-3:] if len(chunks) >= 3 else chunks
+            res_chunks = chunks[-5:] if len(chunks) >= 3 else chunks
 
         overview = _extract_overview(res_chunks, "Empirical")
 
-        for idx, chunk in enumerate(res_chunks[:3], start=1):
-            sentences = [s.strip() for s in re.split(r"[.!?]\s+", chunk.text) if len(s.strip()) > 30]
-            body = sentences[0] if sentences else chunk.text[:140]
-            quote = sentences[0] if sentences else chunk.text[:80]
+        for idx, (chunk, sentences) in enumerate(_pick_usable_chunks(res_chunks, 3), start=1):
+            body = sentences[0]
+            quote = sentences[0]
+            sec_label = _format_summary_section(chunk.section)
             points.append(
                 SummaryPoint(
                     point_id=idx,
@@ -343,7 +411,7 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
                             paper_id=paper.id,
                             paper_title=paper.title,
                             page_number=chunk.page_start,
-                            section_title=chunk.section.replace("_", " ").capitalize(),
+                            section_title=sec_label,
                             quote=quote,
                         )
                     ],
@@ -433,30 +501,36 @@ def compare_papers(
     ]
 
     stops = {
-        "the",
-        "and",
-        "in",
-        "of",
-        "to",
-        "a",
-        "an",
-        "is",
-        "for",
-        "with",
-        "by",
-        "on",
-        "as",
-        "at",
-        "this",
-        "that",
-        "from",
-        "are",
-        "were",
+        "the", "and", "in", "of", "to", "a", "an", "is", "for", "with", "by", "on", "as", "at",
+        "this", "that", "from", "are", "were", "was", "be", "been", "being", "have", "has", "had",
+        "do", "does", "did", "can", "could", "will", "would", "should", "may", "might", "must",
+        "not", "but", "or", "if", "then", "than", "so", "such", "each", "other", "same", "different",
+        "similar", "which", "who", "whom", "whose", "where", "when", "while", "there", "their",
+        "these", "those", "they", "them", "its", "our", "we", "you", "your", "into", "onto", "upon",
+        "about", "above", "below", "through", "during", "before", "after", "since", "until",
+        "without", "within", "because", "although", "though", "however", "therefore", "thus",
+        "hence", "further", "furthermore", "moreover", "specifically", "respectively", "particularly",
+        "especially", "generally", "usually", "often", "still", "even", "very", "just", "here",
+        "both", "either", "neither", "first", "second", "third", "several", "various", "many", "some",
+        "make", "makes", "made", "take", "takes", "taken", "give", "gives", "given", "find", "finds",
+        "found", "need", "needs", "needed", "provide", "provides", "provided", "include", "includes",
+        "including", "following", "code", "github", "https", "http", "available", "appendix", "work",
+        "task", "tasks", "time", "training", "train", "test", "example", "examples", "number", "numbers",
     }
+
+    def _extract_topical_terms(text: str, excluded: set[str]) -> set[str]:
+        # Short words are noise unless they are acronyms (DPR) or alphanumeric names (BM25, T5).
+        terms = {
+            tok.lower()
+            for tok in re.findall(r"[^\W_]+", text)
+            if tok[0].isalpha() and len(tok) >= 2 and (len(tok) >= 4 or tok.isupper() or not tok.isalpha())
+        }
+        return terms - excluded
+
     objective_chunks_a = [c for c in chunks_a if any(k in c.section.lower() for k in ["abstract", "intro"])]
     objective_chunks_b = [c for c in chunks_b if any(k in c.section.lower() for k in ["abstract", "intro"])]
-    objective_words_a = set(re.findall(r"\w+", " ".join(c.text for c in objective_chunks_a).lower())) - stops
-    objective_words_b = set(re.findall(r"\w+", " ".join(c.text for c in objective_chunks_b).lower())) - stops
+    objective_words_a = _extract_topical_terms(" ".join(c.text for c in objective_chunks_a), stops)
+    objective_words_b = _extract_topical_terms(" ".join(c.text for c in objective_chunks_b), stops)
     objective_overlap = objective_words_a & objective_words_b
 
     generic_results_stops = {
@@ -565,10 +639,10 @@ def compare_papers(
         if dimension_chunks_a and dimension_chunks_b:
             best_score = -1
             for ca in dimension_chunks_a:
-                wa = set(re.findall(r"\w+", ca.text.lower()))
+                wa = _extract_topical_terms(ca.text, overlap_stops)
                 for cb in dimension_chunks_b:
-                    wb = set(re.findall(r"\w+", cb.text.lower()))
-                    ov = (wa & wb) - overlap_stops
+                    wb = _extract_topical_terms(cb.text, overlap_stops)
+                    ov = wa & wb
                     if len(ov) > best_score:
                         best_score = len(ov)
                         chunk_a = ca

@@ -237,7 +237,7 @@ This table is what makes the Quality Center honest: a flagged page is recorded r
 | `paper_id` | `TEXT` | `NOT NULL`, `FK → papers.id` `CASCADE` | Indexed |
 | `run_id` | `TEXT` | `NOT NULL` | Generation run identifier |
 | `section_index` | `INTEGER` | `NOT NULL`, `>= 0` | Sequential order within the generation |
-| `section` | `TEXT` | `NOT NULL` | Normalized section name (`1. Introduction`, `References`, `unknown`) |
+| `section` | `TEXT` | `NOT NULL` | Normalized section name (`introduction`, `references`, `body` when no heading was detected in the document, `unknown` for unclassified or preamble text) |
 | `heading` | `TEXT` | nullable | Extracted heading text |
 | `page_start`, `page_end` | `INTEGER` | `NOT NULL`, `>= 1`, `page_end >= page_start` | Page span |
 | `text` | `TEXT` | nullable | Section body text |

@@ -141,3 +141,21 @@ def test_section_pages_provenance_and_references():
     assert ref_sec.is_reference is True
     assert "[1] Author A" in ref_sec.text
     assert "p2_b0" in ref_sec.block_ids
+
+
+def test_section_pages_unheaded_document_uses_body():
+    pages_data = [
+        {
+            "page_number": 1,
+            "height": 792.0,
+            "blocks": [
+                {"id": "p1_b0", "bbox": [50, 100, 500, 150], "text": "The current state of open access."},
+                {"id": "p1_b1", "bbox": [50, 160, 500, 240], "text": "From the standpoint of a university librarian, repositories enable sharing."},
+            ],
+        },
+    ]
+
+    sections = section_pages(pages_data)
+    assert len(sections) == 1
+    assert sections[0].section == "body"
+    assert sections[0].heading is None
