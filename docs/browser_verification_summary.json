@@ -4,7 +4,7 @@
     "base_url": "http://127.0.0.1:18436",
     "output_dir": "F:\\Projects\\ResearchMind AI\\artifacts\\browser_verification",
     "summary_path": "F:\\Projects\\ResearchMind AI\\docs\\browser_verification_summary.json",
-    "timestamp": "2026-12-20T07:22:58Z",
+    "timestamp": "2026-12-26T05:37:15Z",
     "headless": true,
     "search_delay_ms": 0,
     "runtime_profile": {
@@ -177,7 +177,7 @@
     },
     {
       "method": "GET",
-      "url": "http://127.0.0.1:18436/api/papers/957da2bc-d120-49d0-af48-b58763329566/chunks?section=abstract&limit=100",
+      "url": "http://127.0.0.1:18436/api/papers/d2fd7ed6-1008-4d1a-acf8-1935c2730158/chunks?section=abstract&limit=100",
       "failure": "net::ERR_FAILED"
     },
     {
@@ -240,7 +240,7 @@
     },
     "transient_failure_recovery": true,
     "observed_indexing_recovery": {
-      "paper_id": "ef577f34-3aba-4a9d-99e3-ba23b6465180",
+      "paper_id": "b19f5df6-0865-4eb0-af60-89efbfa660e2",
       "initial_failure_observed": true,
       "reprocess_triggered": true,
       "final_status": "ready",
