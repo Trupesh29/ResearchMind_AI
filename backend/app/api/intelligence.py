@@ -132,6 +132,6 @@ def download_report(
 
 
 @router.get("/model-lab/reports", response_model=ModelLabReportsResponse)
-def get_model_lab_data():
+def get_model_lab_data(user: User = Depends(get_current_user)):
     """Retrieve persisted SciCite classification experiment reports, metrics, and curves."""
     return get_model_lab_reports()

@@ -36,6 +36,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 }) => {
   const [workspaces, setWorkspaces] = useState<WorkspaceItem[]>([]);
   const [isLoadingWorkspaces, setIsLoadingWorkspaces] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -47,8 +48,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           setIsLoadingWorkspaces(false);
         }
       })
-      .catch(() => {
-        if (isMounted) setIsLoadingWorkspaces(false);
+      .catch((err: any) => {
+        if (!isMounted) return;
+        setLoadError(err?.message || "Failed to load workspaces.");
+        setIsLoadingWorkspaces(false);
       });
     return () => {
       isMounted = false;
@@ -63,6 +66,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     (acc, w) => acc + (w.ready_count || 0),
     0,
   );
+
+  const showCount = (count: number) =>
+    isLoadingWorkspaces ? "..." : loadError ? "—" : count;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "32px" }}>
@@ -91,6 +97,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <ArrowRight size={16} />
         </Button>
       </div>
+
+      {loadError && (
+        <div
+          role="status"
+          style={{ color: "var(--red-text)", fontSize: "13px" }}
+        >
+          Workspace counts are unavailable: {loadError}
+        </div>
+      )}
 
       {/* Metric KPI Cards */}
       <div
@@ -128,7 +143,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               color: "var(--text-primary)",
             }}
           >
-            {isLoadingWorkspaces ? "..." : totalPapers}
+            {showCount(totalPapers)}
           </div>
           <div
             style={{
@@ -137,8 +152,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               marginTop: "4px",
             }}
           >
-            Across {workspaces.length} workspace
-            {workspaces.length === 1 ? "" : "s"}
+            {loadError
+              ? "Count unavailable"
+              : `Across ${workspaces.length} workspace${workspaces.length === 1 ? "" : "s"}`}
           </div>
         </Card>
 
@@ -170,7 +186,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               color: "var(--text-primary)",
             }}
           >
-            {isLoadingWorkspaces ? "..." : workspaces.length}
+            {showCount(workspaces.length)}
           </div>
           <div
             style={{
@@ -211,7 +227,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               color: "var(--text-primary)",
             }}
           >
-            {isLoadingWorkspaces ? "..." : readyPapers}
+            {showCount(readyPapers)}
           </div>
           <div
             style={{
@@ -261,7 +277,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               marginTop: "4px",
             }}
           >
-            PyMuPDF parsing in Week 2
+            See each paper in the Quality Center
           </div>
         </Card>
 
@@ -302,7 +318,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               marginTop: "4px",
             }}
           >
-            Scan & table detection in Week 2
+            See each paper in the Quality Center
           </div>
         </Card>
       </div>

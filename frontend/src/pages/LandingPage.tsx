@@ -41,7 +41,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             marginBottom: "24px",
           }}
         >
-          ResearchMind AI · Week 1 Foundation
+          ResearchMind AI · Local Research Workspace
         </div>
 
         {/* Two-tone headline */}
@@ -216,8 +216,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               lineHeight: 1.5,
             }}
           >
-            Every statement maps directly to source page numbers with
-            coordinate-level highlighting.
+            Cited statements link to the source page and show the supporting
+            quote next to the PDF.
           </p>
         </Card>
 

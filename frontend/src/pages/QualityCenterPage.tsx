@@ -198,7 +198,8 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
     localStorage.setItem(STORAGE_KEY_SELECTED_WS, newWs);
   }, []);
 
-  // 1. Initial Workspace Load
+  // 1. Initial Workspace Load (repeated by Retry after a failure)
+  const [workspaceLoadAttempt, setWorkspaceLoadAttempt] = useState(0);
   useEffect(() => {
     let isMounted = true;
     setIsLoadingWorkspaces(true);
@@ -226,7 +227,7 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [workspaceLoadAttempt]);
 
   // 2. Fetch Papers when Workspace changes
   const loadPapers = useCallback(async (wsId: string) => {
@@ -765,7 +766,13 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
           <Button
             variant="soft"
             size="sm"
-            onClick={() => loadInspectionData(false)}
+            onClick={() => {
+              setInspectionError(null);
+              if (workspaces.length === 0)
+                setWorkspaceLoadAttempt((attempt) => attempt + 1);
+              else if (papers.length === 0) loadPapers(selectedWorkspaceId);
+              else loadInspectionData(false);
+            }}
           >
             <RefreshCw size={12} />
             <span>Retry</span>
@@ -836,6 +843,7 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
       {!isLoadingWorkspaces &&
         workspaces.length > 0 &&
         !isLoadingPapers &&
+        !inspectionError &&
         papers.length === 0 && (
           <Card elevation={1}>
             <div

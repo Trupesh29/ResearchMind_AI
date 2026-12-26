@@ -22,6 +22,7 @@ interface PaperListProps {
   onDeletePaper: (paper: PaperItem) => void;
   onOpenQualityCenter?: (paper: PaperItem) => void;
   isLoading: boolean;
+  hasFailed?: boolean;
   nextCursor?: string | null;
   onLoadMore?: () => void;
   isLoadingMore?: boolean;
@@ -57,6 +58,7 @@ export const PaperList: React.FC<PaperListProps> = ({
   onDeletePaper,
   onOpenQualityCenter,
   isLoading,
+  hasFailed = false,
   nextCursor,
   onLoadMore,
   isLoadingMore,
@@ -184,14 +186,18 @@ export const PaperList: React.FC<PaperListProps> = ({
           >
             {searchQuery.trim()
               ? "No matching documents found"
-              : "No documents in this workspace"}
+              : hasFailed
+                ? "Documents could not be loaded"
+                : "No documents in this workspace"}
           </p>
           <p
             style={{ fontSize: "13px", color: "var(--text-muted)", margin: 0 }}
           >
             {searchQuery.trim()
               ? `No papers match the search term "${searchQuery}".`
-              : "Upload PDF research papers above to begin building your library."}
+              : hasFailed
+                ? "Use Retry above to try again."
+                : "Upload PDF research papers above to begin building your library."}
           </p>
         </div>
       ) : (

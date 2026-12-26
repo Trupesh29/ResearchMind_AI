@@ -74,11 +74,52 @@ a:hover {
   text-decoration: underline;
 }
 
-/* Focus Visible for Accessibility */
+/* Focus Visible for Accessibility.
+   !important: components set outline and box-shadow inline, which would otherwise hide the ring.
+   The transparent outline becomes visible in forced-colors mode, where shadows are removed. */
 :focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+  outline: 2px solid transparent !important;
+  box-shadow: var(--focus-ring) !important;
   border-radius: var(--r-sm);
+}
+
+/* Motion */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes slideInLeft {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+.animate-spin {
+  animation: spin 1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Skip Navigation */

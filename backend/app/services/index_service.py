@@ -474,6 +474,7 @@ class _VerifiedIndexEntry:
     ntotal: int
     corpus_size: int
     manifest_chunk_count: int | None
+    manifest_chunk_ids: tuple[str, ...] | None = None
 
 
 _INDEX_ARTIFACT_CACHE_MAX_ENTRIES = 16
@@ -529,6 +530,30 @@ def _load_bm25_artifact(data: bytes) -> BM25Index:
     index.idf = idf
     index.inverted_index = inverted_index
     return index
+
+
+def _membership_matches_published_index(
+    db: Session,
+    index_id: str,
+    published_count: int,
+    manifest_chunk_ids: tuple[str, ...] | None,
+) -> bool:
+    """Check DB index membership against the immutable published artifacts.
+
+    Deleting a paper cascades its chunks and membership rows while the published artifacts keep
+    their vectors until the next build. Missing rows are therefore accepted only when every one of
+    them belongs to a chunk that no longer exists; any other difference fails closed.
+    """
+    db_count = db.query(IndexChunk).filter(IndexChunk.index_id == index_id).count()
+    if db_count == published_count:
+        return True
+    if db_count > published_count or manifest_chunk_ids is None or len(manifest_chunk_ids) != published_count:
+        return False
+    surviving = sum(
+        db.query(Chunk.id).filter(Chunk.id.in_(manifest_chunk_ids[i : i + 500])).count()
+        for i in range(0, published_count, 500)
+    )
+    return surviving == db_count
 
 
 def load_and_verify_index_artifacts(
@@ -597,12 +622,10 @@ def load_and_verify_index_artifacts(
             and cur_manifest_sha == entry.manifest_sha256
         ):
             if db is not None:
-                db_chunk_count = db.query(IndexChunk).filter(IndexChunk.index_id == index_record.id).count()
-                if (
-                    entry.ntotal != db_chunk_count
-                    or entry.corpus_size != db_chunk_count
-                    or (entry.manifest_chunk_count is not None and entry.manifest_chunk_count != db_chunk_count)
+                if not _membership_matches_published_index(
+                    db, index_record.id, entry.ntotal, entry.manifest_chunk_ids
                 ):
+                    logger.error(f"Active index {index_record.id} membership does not match its published artifacts")
                     with _index_artifact_cache_lock:
                         _index_artifact_cache.pop(cache_key, None)
                     return None
@@ -726,23 +749,22 @@ def _load_and_verify_uncached_index_artifacts(
             raise RuntimeError("numpy is required to deserialize verified FAISS artifacts.")
         faiss_idx = _get_faiss().deserialize_index(np.frombuffer(faiss_bytes, dtype=np.uint8))
         bm25 = _load_bm25_artifact(bm25_bytes)
-        if db is not None:
-            db_chunk_count = db.query(IndexChunk).filter(IndexChunk.index_id == index_record.id).count()
-            if faiss_idx.ntotal != db_chunk_count:
-                logger.error(
-                    f"Active index {index_record.id} FAISS ntotal {faiss_idx.ntotal} != db_chunk_count {db_chunk_count}"
-                )
-                return None
-            if bm25.corpus_size != db_chunk_count:
-                logger.error(
-                    f"Active index {index_record.id} BM25 corpus_size {bm25.corpus_size} != db_chunk_count {db_chunk_count}"
-                )
-                return None
-            if manifest_data.get("chunk_count") is not None and manifest_data.get("chunk_count") != db_chunk_count:
-                logger.error(
-                    f"Active index {index_record.id} manifest chunk_count {manifest_data.get('chunk_count')} != db_chunk_count {db_chunk_count}"
-                )
-                return None
+        manifest_count = manifest_data.get("chunk_count")
+        if bm25.corpus_size != faiss_idx.ntotal or (manifest_count is not None and manifest_count != faiss_idx.ntotal):
+            logger.error(
+                f"Active index {index_record.id} artifact counts differ: FAISS {faiss_idx.ntotal}, "
+                f"BM25 {bm25.corpus_size}, manifest {manifest_count}"
+            )
+            return None
+        manifest_chunks = manifest_data.get("chunks")
+        manifest_chunk_ids = (
+            tuple(str(item["chunk_id"]) for item in manifest_chunks) if isinstance(manifest_chunks, list) else None
+        )
+        if db is not None and not _membership_matches_published_index(
+            db, index_record.id, int(faiss_idx.ntotal), manifest_chunk_ids
+        ):
+            logger.error(f"Active index {index_record.id} membership does not match its published artifacts")
+            return None
         all_vectors = faiss_idx.reconstruct_n(0, faiss_idx.ntotal) if faiss_idx.ntotal > 0 else None
     except Exception as exc:
         logger.error(f"Active index {index_record.id} structure check failed: {exc}")
@@ -758,7 +780,8 @@ def _load_and_verify_uncached_index_artifacts(
         manifest_sha256=actual_manifest_sha,
         ntotal=int(faiss_idx.ntotal),
         corpus_size=int(bm25.corpus_size),
-        manifest_chunk_count=manifest_data.get("chunk_count"),
+        manifest_chunk_count=manifest_count,
+        manifest_chunk_ids=manifest_chunk_ids,
     )
     with _index_artifact_cache_lock:
         current_gen = (
@@ -909,7 +932,13 @@ def build_and_publish_workspace_index(
             .order_by(EmbeddingIndex.version.desc())
             .first()
         )
-        next_version = (max_v[0] + 1) if max_v else 1
+        base_version = max_v[0] if max_v else 0
+        # A crash between directory promotion and the DB commit leaves v{N} on disk without a row.
+        # Skip past it: published directories are never overwritten or removed here.
+        disk_versions = [
+            int(item.name[1:]) for item in ws_dir.glob("v*") if item.name[1:].isdigit() and item.is_dir()
+        ]
+        next_version = max([base_version, *disk_versions]) + 1
 
         # 2. Collect eligible chunks
         eligible_manifest = collect_eligible_workspace_chunks(
@@ -1100,9 +1129,11 @@ def build_and_publish_workspace_index(
                     .first()
                 )
                 current_max_v = latest_v_check[0] if latest_v_check else 0
-                if current_max_v >= next_version:
+                # Compare with the version this build started from, not next_version: next_version may
+                # have skipped a directory another worker had promoted but not yet committed.
+                if current_max_v != base_version:
                     logger.info(
-                        f"Workspace {workspace_id} version advanced from {next_version - 1} to {current_max_v} "
+                        f"Workspace {workspace_id} version advanced from {base_version} to {current_max_v} "
                         f"during preparation; discarding own staging and retrying build (attempt {attempt + 1}/{max_retries})."
                     )
                     if staging_dir.exists():

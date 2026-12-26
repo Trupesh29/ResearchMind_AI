@@ -11,15 +11,19 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 
+MAX_QUERY_LENGTH = 2000
+MAX_SELECTED_PAPERS = 50
+
+
 class RetrievalQueryRequest(BaseModel):
     """Request payload for scoped document retrieval."""
 
     workspace_id: str = Field(..., description="Target workspace ID")
-    query: str = Field(..., min_length=1, max_length=1000, description="Search query string")
+    query: str = Field(..., min_length=1, max_length=MAX_QUERY_LENGTH, description="Search query string")
     selected_paper_ids: list[str] = Field(
         ...,
         min_length=1,
-        max_length=50,
+        max_length=MAX_SELECTED_PAPERS,
         description="Explicit list of ready paper IDs within the workspace to search across",
     )
     top_k: int = Field(default=20, ge=1, le=50, description="Maximum number of fused passages to return")

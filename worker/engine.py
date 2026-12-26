@@ -930,6 +930,17 @@ class WorkerEngine:
         finally:
             db.close()
 
+    def _discard_embeddings_of_deleted_paper(self, paper_id: str) -> None:
+        """Remove a cache written after its paper was deleted, which the delete request could not see."""
+        from backend.app.services import quarantine_service
+
+        db: Session = get_session_factory()()
+        try:
+            if db.query(Paper.id).filter(Paper.id == paper_id).first() is None:
+                quarantine_service.remove_derived_files(Path(self.settings.DATA_DIR), paper_ids=[paper_id])
+        finally:
+            db.close()
+
     def _handle_embedding_stage(self, info: dict[str, Any]) -> None:
         """Compute and persist L2-normalized MiniLM embeddings for accepted chunks."""
         from backend.app.services import embedding_service
@@ -986,6 +997,7 @@ class WorkerEngine:
 
         if not active_lease:
             logger.warning(f"Embedding job {job_id} lost lease during execution; aborting publication.")
+            self._discard_embeddings_of_deleted_paper(paper_id)
             return
 
         db: Session = factory()
@@ -993,6 +1005,7 @@ class WorkerEngine:
             paper = db.query(Paper).filter(Paper.id == paper_id).first()
             if not paper:
                 logger.info(f"Paper {paper_id} deleted during embedding; dropping publication.")
+                self._discard_embeddings_of_deleted_paper(paper_id)
                 return
 
             if paper.current_run_id and paper.current_run_id != run_id:

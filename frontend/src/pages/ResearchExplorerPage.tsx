@@ -66,7 +66,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
     let cancelled = false;
     const loadAllPapers = async () => {
       const failures: string[] = [];
-      const hasUsablePapers = false;
+      let hasUsablePapers = false;
       try {
         const storedWsId = localStorage.getItem(
           "researchmind_selected_workspace_id",
@@ -100,16 +100,15 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
             }
           }
           if (cancelled) return;
-          if (allPapers.length > 0) {
-            const orderedPapers = [
-              ...allPapers.filter((p) => p.status === "ready"),
-              ...allPapers.filter((p) => p.status !== "ready"),
-            ];
-            setPapers(orderedPapers);
-            setSelectedPaperId(orderedPapers[0].id);
-            const sameWsPaperB = orderedPapers
+          // Analysis needs a published paper; the server rejects any other status.
+          const readyPapers = allPapers.filter((p) => p.status === "ready");
+          if (readyPapers.length > 0) {
+            hasUsablePapers = true;
+            setPapers(readyPapers);
+            setSelectedPaperId(readyPapers[0].id);
+            const sameWsPaperB = readyPapers
               .slice(1)
-              .find((p) => p.workspace_id === orderedPapers[0].workspace_id);
+              .find((p) => p.workspace_id === readyPapers[0].workspace_id);
             setSelectedPaperBId(sameWsPaperB?.id || "");
             if (failures.length > 0) {
               setDiscoveryWarning(
@@ -283,7 +282,11 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
       }
       const rep = await intelligenceApi.generateReport({
         workspace_id: wsId,
-        title: `Research Synthesis Report — ${activePaper?.title || "Selected Papers"}`,
+        title:
+          `Research Synthesis Report — ${activePaper?.title || "Selected Papers"}`.slice(
+            0,
+            255,
+          ),
         paper_ids: pids,
         summary_style: selectedStyle,
         include_comparison: pids.length >= 2,
@@ -411,8 +414,8 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
           role="status"
           style={{ color: "var(--text-secondary)", fontSize: "13px" }}
         >
-          No papers were found. Add or process papers in the Paper Library to
-          enable research actions.
+          No ready papers were found. Add or process papers in the Paper Library
+          to enable research actions.
         </div>
       )}
       {discoveryWarning && (
@@ -569,7 +572,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                   >
                     Filter across extracted document sections (Abstract,
                     Methods, Results, Discussion) with token-bounded chunk
-                    alignment and exact PDF coordinates.
+                    alignment and page references.
                   </p>
                 </div>
               </div>
@@ -747,6 +750,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
             >
               <div style={{ flex: 1, minWidth: "220px" }}>
                 <label
+                  htmlFor="summary-paper-select"
                   style={{
                     fontSize: "12px",
                     fontWeight: 600,
@@ -758,6 +762,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                   Selected Paper
                 </label>
                 <select
+                  id="summary-paper-select"
                   style={{
                     width: "100%",
                     padding: "8px 12px",
@@ -776,7 +781,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                 >
                   {papers.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.title}
+                      {p.title || p.original_filename}
                     </option>
                   ))}
                 </select>
@@ -807,6 +812,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                       key={st}
                       variant={selectedStyle === st ? "blue" : "soft"}
                       size="sm"
+                      aria-pressed={selectedStyle === st}
                       onClick={() => setSelectedStyle(st)}
                     >
                       {st.charAt(0).toUpperCase() + st.slice(1)}
@@ -1105,6 +1111,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
             >
               <div style={{ flex: 1, minWidth: "200px" }}>
                 <label
+                  htmlFor="comparison-paper-a-select"
                   style={{
                     fontSize: "12px",
                     fontWeight: 600,
@@ -1116,6 +1123,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                   Paper A
                 </label>
                 <select
+                  id="comparison-paper-a-select"
                   style={{
                     width: "100%",
                     padding: "8px 12px",
@@ -1134,7 +1142,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                 >
                   {papers.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.title}
+                      {p.title || p.original_filename}
                     </option>
                   ))}
                 </select>
@@ -1142,6 +1150,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
 
               <div style={{ flex: 1, minWidth: "200px" }}>
                 <label
+                  htmlFor="comparison-paper-b-select"
                   style={{
                     fontSize: "12px",
                     fontWeight: 600,
@@ -1153,6 +1162,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                   Paper B
                 </label>
                 <select
+                  id="comparison-paper-b-select"
                   style={{
                     width: "100%",
                     padding: "8px 12px",
@@ -1174,7 +1184,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                   </option>
                   {comparisonCandidates.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.title}
+                      {p.title || p.original_filename}
                     </option>
                   ))}
                 </select>
@@ -1369,6 +1379,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
             >
               <div style={{ flex: 1, minWidth: "220px" }}>
                 <label
+                  htmlFor="experiments-paper-select"
                   style={{
                     fontSize: "12px",
                     fontWeight: 600,
@@ -1380,6 +1391,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                   Selected Paper
                 </label>
                 <select
+                  id="experiments-paper-select"
                   style={{
                     width: "100%",
                     padding: "8px 12px",
@@ -1398,7 +1410,7 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                 >
                   {papers.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.title}
+                      {p.title || p.original_filename}
                     </option>
                   ))}
                 </select>

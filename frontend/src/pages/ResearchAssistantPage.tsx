@@ -313,6 +313,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
   const [readyPapers, setReadyPapers] = useState<PaperItem[]>([]);
   const [selectedPaperIds, setSelectedPaperIds] = useState<string[]>([]);
   const [isLoadingPapers, setIsLoadingPapers] = useState<boolean>(false);
+  const [readyPaperTotal, setReadyPaperTotal] = useState<number>(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState<number>(0);
 
   // Assistant Chat State
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -340,6 +343,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
   const [activeEvidenceIsAbstention, setActiveEvidenceIsAbstention] =
     useState<boolean>(false);
   const [activeCitationId, setActiveCitationId] = useState<string | null>(null);
+  const [evidenceNotice, setEvidenceNotice] = useState<string | null>(null);
 
   // Retrieval Inspection Mode state
   const [retrievalQuery, setRetrievalQuery] = useState<string>("");
@@ -368,6 +372,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
   const conversationsRequestIdRef = useRef<number>(0);
   const activeConversationIdRef = useRef<string | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const evidenceRequestRef = useRef<number>(0);
 
   useEffect(() => {
     activeConversationIdRef.current = activeConversationId;
@@ -398,12 +403,13 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
         }
       })
       .catch((err) => {
-        console.error("Failed to load workspaces", err);
+        if (!isMounted) return;
+        setLoadError(err?.message || "Failed to load workspaces.");
       });
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [loadAttempt]);
 
   // Load ready papers & conversations when workspace changes
   useEffect(() => {
@@ -433,6 +439,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
     setActiveEvidenceQuote(null);
     setActiveEvidenceIsAbstention(false);
     setActiveCitationId(null);
+    setEvidenceNotice(null);
+    evidenceRequestRef.current++;
+    setLoadError(null);
 
     let isMounted = true;
     setIsLoadingPapers(true);
@@ -444,6 +453,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
         if (!isMounted) return;
         const papers = res.items || [];
         setReadyPapers(papers);
+        setReadyPaperTotal(res.total_count ?? papers.length);
         setSelectedPaperIds(papers.map((p) => p.id));
         if (papers.length > 0) {
           setActiveEvidencePaper(papers[0]);
@@ -452,7 +462,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
       })
       .catch((err) => {
         if (!isMounted) return;
-        console.error("Failed to load papers", err);
+        setLoadError(err?.message || "Failed to load papers.");
         setReadyPapers([]);
         setSelectedPaperIds([]);
       })
@@ -489,13 +499,14 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
           return;
         }
         console.error("Failed to load conversations", err);
+        setAssistantError("Past conversations could not be loaded.");
         setConversations([]);
       });
 
     return () => {
       isMounted = false;
     };
-  }, [selectedWorkspaceId]);
+  }, [selectedWorkspaceId, loadAttempt]);
 
   // Load conversation details when activeConversationId changes
   useEffect(() => {
@@ -517,6 +528,8 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
       })
       .catch((err) => {
         console.error("Failed to load conversation messages", err);
+        if (isMounted)
+          setAssistantError("The messages of this conversation could not be loaded.");
       });
     return () => {
       isMounted = false;
@@ -649,6 +662,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
       }
     } catch (err: any) {
       if (!ownsRequest()) return;
+      // Nothing was saved: take the unsent message back and return the question to the input.
+      setChatMessages((prev) => prev.filter((m) => m.id !== tempUserMsg.id));
+      setAssistantQuery(cleanQuery);
       if (err instanceof ApiClientError) {
         setAssistantError(`${err.code}: ${err.message}`);
       } else {
@@ -665,10 +681,12 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
   };
 
   // Citation marker jump to split PDF viewer
-  const handleCitationClick = (
+  const handleCitationClick = async (
     cit: CitationItem,
     isAbstention: boolean = false,
   ) => {
+    const requestId = ++evidenceRequestRef.current;
+    setEvidenceNotice(null);
     setActiveCitationId(cit.citation_id);
     setActiveEvidenceQuote(cit.exact_quote);
     setActiveEvidencePage(cit.page_number);
@@ -680,6 +698,25 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
     const paper = readyPapers.find((p) => p.id === cit.paper_id);
     if (paper) {
       setActiveEvidencePaper(paper);
+      return;
+    }
+
+    // The quote must never sit above another paper's PDF, so clear the viewer first. The paper may
+    // still exist outside this list (more than 50 papers, or being reprocessed).
+    setActiveEvidencePaper(null);
+    setEvidenceNotice("Loading the cited paper...");
+    try {
+      const cited = await api.getPaper(cit.paper_id);
+      if (evidenceRequestRef.current !== requestId) return;
+      setActiveEvidencePaper(cited);
+      setEvidenceNotice(null);
+    } catch (err) {
+      if (evidenceRequestRef.current !== requestId) return;
+      setEvidenceNotice(
+        err instanceof ApiClientError && err.statusCode === 404
+          ? "The cited paper is no longer available in this workspace. Its saved quote is shown above."
+          : "The cited paper could not be loaded. Click the citation to try again.",
+      );
     }
   };
 
@@ -704,6 +741,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
       }
     } catch (err) {
       console.error("Failed to delete conversation", err);
+      setAssistantError("The conversation could not be deleted.");
     }
   };
 
@@ -822,7 +860,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
             >
               Research Assistant
             </h1>
-            <Badge variant="info">Week 4 Grounded Assistant</Badge>
+            <Badge variant="info">Grounded Answers</Badge>
           </div>
           <p
             style={{
@@ -945,8 +983,8 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                 }}
               >
                 Ask complex research questions with strict answer grounding.
-                Every generated claim includes direct quotes from source chunks
-                and explicit page references.
+                Cited claims link to a quote from the source passage and its
+                page number.
               </p>
             </div>
           </div>
@@ -990,9 +1028,8 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                   lineHeight: 1.5,
                 }}
               >
-                Side-by-side conversational interface with integrated PDF
-                viewer, highlighting exact text spans and bounding boxes when
-                clicking citation pills.
+                Chat next to an integrated PDF viewer. Clicking a citation opens
+                the cited page and shows the supporting quote above it.
               </p>
             </div>
           </div>
@@ -1036,9 +1073,8 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                   lineHeight: 1.5,
                 }}
               >
-                Refuses hallucination. If a query cannot be answered with high
-                confidence from ingested workspace literature, the assistant
-                reports evidence gaps explicitly.
+                If the selected papers do not contain enough evidence for a
+                question, the assistant says so instead of answering.
               </p>
             </div>
           </div>
@@ -1093,7 +1129,30 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
           )}
         </div>
 
-        {isLoadingPapers ? (
+        {loadError ? (
+          <div
+            role="alert"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+              fontSize: "13px",
+              color: "var(--red-text)",
+            }}
+          >
+            <span>{loadError}</span>
+            <Button
+              variant="soft"
+              size="sm"
+              onClick={() => {
+                setLoadError(null);
+                setLoadAttempt((attempt) => attempt + 1);
+              }}
+            >
+              Retry
+            </Button>
+          </div>
+        ) : isLoadingPapers ? (
           <p
             style={{
               fontSize: "13px",
@@ -1162,6 +1221,20 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
         )}
       </div>
 
+      {readyPaperTotal > readyPapers.length && readyPapers.length > 0 && (
+        <p
+          role="status"
+          style={{
+            fontSize: "12px",
+            color: "var(--text-secondary)",
+            margin: "-12px 0 0 0",
+          }}
+        >
+          Showing the first {readyPapers.length} of {readyPaperTotal} ready
+          papers. One question can cover at most 50 papers.
+        </p>
+      )}
+
       {/* Tabs Header */}
       <div
         style={{
@@ -1175,6 +1248,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
         <Button
           variant={activeTab === "assistant" ? "blue" : "ghost"}
           size="sm"
+          aria-pressed={activeTab === "assistant"}
           onClick={() => setActiveTab("assistant")}
         >
           <Columns size={16} />
@@ -1183,6 +1257,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
         <Button
           variant={activeTab === "retrieval" ? "blue" : "ghost"}
           size="sm"
+          aria-pressed={activeTab === "retrieval"}
           onClick={() => setActiveTab("retrieval")}
         >
           <Layers size={16} />
@@ -1289,12 +1364,15 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
               }}
             >
               <select
+                aria-label="Evidence paper"
                 value={activeEvidencePaper?.id || ""}
                 onChange={(e) => {
                   const p = readyPapers.find(
                     (item) => item.id === e.target.value,
                   );
                   if (p) {
+                    evidenceRequestRef.current++;
+                    setEvidenceNotice(null);
                     setActiveEvidencePaper(p);
                     setActiveEvidencePage(1);
                     setActiveEvidencePageEnd(null);
@@ -1313,6 +1391,14 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                   maxWidth: "200px",
                 }}
               >
+                {!readyPapers.some((p) => p.id === activeEvidencePaper?.id) && (
+                  <option value={activeEvidencePaper?.id || ""} disabled>
+                    {activeEvidencePaper
+                      ? activeEvidencePaper.title ||
+                        activeEvidencePaper.original_filename
+                      : "Select a paper"}
+                  </option>
+                )}
                 {readyPapers.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.title || p.original_filename}
@@ -1328,8 +1414,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                   fontSize: "12px",
                 }}
               >
-                <span>Page:</span>
+                <span aria-hidden="true">Page:</span>
                 <input
+                  aria-label="Evidence page"
                   type="number"
                   min={1}
                   max={activeEvidencePaper?.page_count || 100}
@@ -1444,8 +1531,8 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                     fontSize: "13px",
                   }}
                 >
-                  Select a paper above or click a citation marker in chat to
-                  inspect evidence.
+                  {evidenceNotice ??
+                    "Select a paper above or click a citation marker in chat to inspect evidence."}
                 </div>
               )}
             </div>
@@ -1507,6 +1594,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
               >
                 {conversations.length > 0 && (
                   <select
+                    aria-label="Conversation"
                     value={activeConversationId || ""}
                     onChange={(e) =>
                       handleSelectConversation(e.target.value || null)
@@ -1547,6 +1635,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
             {/* Error Banner */}
             {assistantError && (
               <div
+                role="alert"
                 style={{
                   margin: "12px 16px 0 16px",
                   padding: "10px 14px",
@@ -1568,6 +1657,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
             {/* Messages Scroll Area */}
             <div
               ref={messagesContainerRef}
+              role="log"
+              aria-label="Chat messages"
+              tabIndex={0}
               style={{
                 flex: 1,
                 minHeight: 0,
@@ -1870,6 +1962,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
                   <button
                     key={m}
                     type="button"
+                    aria-pressed={assistantMode === m}
                     onClick={() => setAssistantMode(m)}
                     style={{
                       fontSize: "11px",
@@ -1896,6 +1989,8 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
               <div style={{ display: "flex", gap: "8px", minWidth: 0 }}>
                 <input
                   type="text"
+                  aria-label="Research question"
+                  maxLength={2000}
                   value={assistantQuery}
                   onChange={(e) => setAssistantQuery(e.target.value)}
                   placeholder="Ask a grounded question across selected papers..."
@@ -2000,6 +2095,8 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
             <div style={{ flex: "1 1 300px", position: "relative" }}>
               <input
                 type="text"
+                aria-label="Evidence search query"
+                maxLength={2000}
                 value={retrievalQuery}
                 onChange={(e) => setRetrievalQuery(e.target.value)}
                 placeholder="Search literature evidence (e.g. self-attention complexity, fault-tolerance threshold)..."
@@ -2019,6 +2116,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
 
             {/* Mode Selector */}
             <select
+              aria-label="Retrieval mode"
               value={retrievalMode}
               onChange={(e) => setRetrievalMode(e.target.value as any)}
               style={{
@@ -2055,6 +2153,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
           {/* Error Alert */}
           {retrievalError && (
             <div
+              role="alert"
               style={{
                 padding: "12px 16px",
                 borderRadius: "var(--r-md)",

@@ -78,7 +78,9 @@ const mockModelLabReports = {
     majority_baseline: { metrics: { accuracy: 0.5873 } },
     tfidf_baseline: { metrics: { accuracy: 0.8264 } },
   },
-  distilbert_trial: { status: "resumed_step_15" },
+  distilbert_trial: {
+    validation_metrics: { accuracy: 0.5873, macro_f1: 0.2467 },
+  },
   test_evaluation: {
     accuracy: 0.8162,
     macro_f1: 0.7977,
@@ -209,7 +211,7 @@ describe("Week 5 Research Intelligence UI Suite", () => {
       expect(
         screen.getByText(/Test Split Confusion Matrix/i),
       ).toBeInTheDocument();
-      expect(screen.getByText(/Step 15 Resumed/i)).toBeInTheDocument();
+      expect(screen.getByText(/Macro-F1 0\.2467/i)).toBeInTheDocument();
     });
   });
 });
