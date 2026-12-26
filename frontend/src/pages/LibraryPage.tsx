@@ -18,9 +18,15 @@ const STORAGE_KEY_SELECTED_WS = "researchmind_selected_workspace_id";
 
 interface LibraryPageProps {
   onNavigate?: (path: string) => void;
+  maxUploadMb?: number;
 }
 
-export const LibraryPage: React.FC<LibraryPageProps> = ({ onNavigate }) => {
+const PROCESSING_REFRESH_MS = 4000;
+
+export const LibraryPage: React.FC<LibraryPageProps> = ({
+  onNavigate,
+  maxUploadMb,
+}) => {
   // Workspaces state
   const [workspaces, setWorkspaces] = useState<WorkspaceItem[]>([]);
   const [selectedWorkspace, setSelectedWorkspace] =
@@ -32,6 +38,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onNavigate }) => {
   const [totalPaperCount, setTotalPaperCount] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [isLoadingPapers, setIsLoadingPapers] = useState(false);
+  const [hasPapersFailed, setHasPapersFailed] = useState(false);
 
   // Upload state
   const [isUploading, setIsUploading] = useState(false);
@@ -59,6 +66,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onNavigate }) => {
   const activePaginationReqRef = useRef<number>(0);
   const selectedWorkspaceRef = useRef<WorkspaceItem | null>(null);
   const searchQueryRef = useRef<string>("");
+  const shownWorkspaceIdRef = useRef<string>("");
 
   // Sync refs with state
   useEffect(() => {
@@ -115,6 +123,14 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onNavigate }) => {
       setIsLoadingMore(false);
       setIsLoadingPapers(true);
       setPageError(null);
+      setHasPapersFailed(false);
+      if (shownWorkspaceIdRef.current !== workspaceId) {
+        // Never leave another workspace's papers on screen, even if this request fails.
+        shownWorkspaceIdRef.current = workspaceId;
+        setPapers([]);
+        setNextCursor(null);
+        setTotalPaperCount(0);
+      }
       try {
         const res = await api.listPapers(workspaceId, { q: query, limit: 25 });
         if (
@@ -132,6 +148,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onNavigate }) => {
           selectedWorkspaceRef.current?.id === workspaceId &&
           searchQueryRef.current === query
         ) {
+          setHasPapersFailed(true);
           setPageError(err?.message || "Failed to load workspace documents.");
         }
       } finally {
@@ -200,6 +217,40 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onNavigate }) => {
     }
   }, [selectedWorkspace, searchQuery, loadPapers]);
 
+  // Refresh statuses in the background until no listed paper is waiting for the worker
+  const hasPendingPapers = papers.some(
+    (p) => p.status === "uploaded" || p.status === "processing",
+  );
+  const listedCount = papers.length;
+  useEffect(() => {
+    if (!hasPendingPapers || !selectedWorkspace) return;
+    const workspaceId = selectedWorkspace.id;
+    let isActive = true;
+    let isRunning = false;
+    const timer = setInterval(async () => {
+      if (isRunning) return;
+      isRunning = true;
+      try {
+        const res = await api.listPapers(workspaceId, {
+          q: searchQuery,
+          limit: Math.min(100, Math.max(25, listedCount)),
+        });
+        if (isActive) {
+          const fresh = new Map(res.items.map((p) => [p.id, p]));
+          setPapers((prev) => prev.map((p) => fresh.get(p.id) ?? p));
+        }
+      } catch {
+        // Keep the last known statuses; the next tick tries again.
+      } finally {
+        isRunning = false;
+      }
+    }, PROCESSING_REFRESH_MS);
+    return () => {
+      isActive = false;
+      clearInterval(timer);
+    };
+  }, [hasPendingPapers, listedCount, selectedWorkspace, searchQuery]);
+
   // Workspace Actions
   const handleSelectWorkspace = (ws: WorkspaceItem) => {
     activePaginationReqRef.current = 0;
@@ -236,6 +287,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onNavigate }) => {
       setIsDeletingWs(false);
       await loadWorkspaces();
     } catch (err: any) {
+      setIsDeletingWs(false); // The dialog would cover the error banner
       setPageError(err?.message || "Failed to delete workspace.");
     } finally {
       setIsActionLoading(false);
@@ -290,6 +342,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onNavigate }) => {
       }
       await loadWorkspaces();
     } catch (err: any) {
+      setDeletingPaper(null); // The dialog would cover the error banner
       setPageError(err?.message || "Failed to delete paper.");
     } finally {
       setIsActionLoading(false);
@@ -394,6 +447,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onNavigate }) => {
               setPageError(null);
               if (selectedWorkspace)
                 loadPapers(selectedWorkspace.id, searchQuery);
+              else loadWorkspaces();
             }}
           >
             <RefreshCw size={12} />
@@ -403,7 +457,8 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onNavigate }) => {
       )}
 
       {/* No Workspace State */}
-      {!isLoadingWorkspaces && workspaces.length === 0 ? (
+      {workspaces.length === 0 && pageError ? null : !isLoadingWorkspaces &&
+        workspaces.length === 0 ? (
         <div
           style={{
             padding: "64px 24px",
@@ -467,6 +522,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onNavigate }) => {
         <>
           {/* Upload Dropzone Area */}
           <UploadDropzone
+            maxUploadMb={maxUploadMb}
             isUploading={isUploading}
             lastBatchResult={lastBatchResult}
             onClearBatchResult={() => setLastBatchResult(null)}
@@ -487,6 +543,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onNavigate }) => {
             onDeletePaper={setDeletingPaper}
             onOpenQualityCenter={handleOpenQualityCenter}
             isLoading={isLoadingPapers}
+            hasFailed={hasPapersFailed}
             nextCursor={nextCursor}
             onLoadMore={loadMorePapers}
             isLoadingMore={isLoadingMore}

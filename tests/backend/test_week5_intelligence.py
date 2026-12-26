@@ -878,7 +878,7 @@ def test_summary_filters_front_matter_metadata_and_abbreviations(db_session: Ses
     from backend.app.db.models import Chunk, Paper
     from backend.app.services.intelligence_service import SUMMARY_CONFIG_VERSION, generate_paper_summary
 
-    assert SUMMARY_CONFIG_VERSION == "3.0"
+    assert SUMMARY_CONFIG_VERSION == "4.0"
     user_id = _get_user_id(db_session)
     ws = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="MetaFilterWS")
     paper = Paper(

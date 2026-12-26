@@ -147,7 +147,7 @@ def test_retrieval_api_validation(client: TestClient, db_session: Session):
     assert resp.status_code == 403
     assert resp.json()["error"]["code"] == "FORBIDDEN"
 
-    # 5. Paper not in ready status -> 400 PAPER_NOT_READY
+    # 5. Paper not in ready status -> 409 PAPER_NOT_READY (API_SPEC 2.3)
     unready_paper = Paper(
         id=str(uuid.uuid4()),
         workspace_id=ws.id,
@@ -169,10 +169,10 @@ def test_retrieval_api_validation(client: TestClient, db_session: Session):
             "selected_paper_ids": [unready_paper.id],
         },
     )
-    assert resp.status_code == 400
+    assert resp.status_code == 409
     assert resp.json()["error"]["code"] == "PAPER_NOT_READY"
 
-    # 6. No active index -> 404 NO_ACTIVE_INDEX
+    # 6. No active index -> 409 NO_ACTIVE_INDEX
     unready_paper.status = "ready"
     db_session.commit()
 
@@ -184,7 +184,7 @@ def test_retrieval_api_validation(client: TestClient, db_session: Session):
             "selected_paper_ids": [unready_paper.id],
         },
     )
-    assert resp.status_code == 404
+    assert resp.status_code == 409
     assert resp.json()["error"]["code"] == "NO_ACTIVE_INDEX"
 
 

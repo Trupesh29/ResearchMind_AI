@@ -2,21 +2,27 @@ import json
 import logging
 import re
 import uuid
+from itertools import islice
 from pathlib import Path
+from typing import Any, TypeVar
 
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import get_settings
+from backend.app.core.errors import AppException, ErrorCode
 
 logger = logging.getLogger(__name__)
 from backend.app.db.models import (
     Chunk,
+    Page,
     Paper,
     PaperSummary,
     Report,
@@ -40,7 +46,7 @@ from backend.app.schemas.intelligence import (
     SummaryStyle,
 )
 
-DOCS_DIR = Path("docs").resolve()
+DOCS_DIR = Path(__file__).resolve().parents[3] / "docs"
 
 
 def _get_reports_dir(data_dir: Path | None = None) -> Path:
@@ -64,6 +70,62 @@ def _ensure_paper_access(db: Session, paper_id: str, user_id: str) -> Paper:
     if not paper:
         raise HTTPException(status_code=404, detail="Paper not found or unauthorized")
     return paper
+
+
+def _ensure_paper_ready(paper: Paper) -> None:
+    if paper.status != "ready":
+        raise AppException(
+            code=ErrorCode.PAPER_NOT_READY,
+            message=f"Paper '{paper.title or paper.original_filename}' is not ready for analysis (status: '{paper.status}').",
+            status_code=409,
+            details={"paper_id": paper.id, "status": paper.status},
+        )
+
+
+def _load_page_keys(db: Session, paper_id: str, run_id: str) -> dict[int, str]:
+    """Return {page number: letters and digits of the page text} for locating quotes."""
+    rows = db.execute(select(Page.page_number, Page.raw_text).where(Page.paper_id == paper_id, Page.run_id == run_id))
+    return {number: _match_key(text or "") for number, text in rows}
+
+
+def _match_key(text: str) -> str:
+    """Drop spacing and punctuation so line breaks and hyphenation cannot hide a match."""
+    return re.sub(r"[\W_]+", "", text).lower()
+
+
+def _page_of_quote(page_keys: dict[int, str], chunk: Chunk, quote: str) -> int:
+    """Return the page a quote starts on; a chunk may span several pages."""
+    key = _match_key(quote)
+    pages = [n for n in range(chunk.page_start, chunk.page_end + 1) if page_keys.get(n)]
+    if key and len(pages) > 1:
+        # A quote that crosses a page break only matches by its beginning.
+        for length in (len(key), 60, 30, 15):
+            for number in pages:
+                if key[:length] in page_keys[number]:
+                    return number
+    return chunk.page_start
+
+
+ModelT = TypeVar("ModelT", bound=BaseModel)
+_XML_ILLEGAL = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def _xml_safe_text(text: str) -> str:
+    """Remove control characters that Word documents cannot contain."""
+    return _XML_ILLEGAL.sub("", text)
+
+
+def _xml_safe(model: ModelT) -> ModelT:
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            return _xml_safe_text(value)
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        if isinstance(value, dict):
+            return {clean(key): clean(item) for key, item in value.items()}
+        return value
+
+    return type(model).model_validate(clean(model.model_dump()))
 
 
 def _ensure_workspace_access(db: Session, workspace_id: str, user_id: str) -> Workspace:
@@ -102,14 +164,20 @@ def get_paper_sections(db: Session, paper_id: str, user_id: str) -> PaperSection
     section_items: list[SectionItem] = []
 
     if sections:
+        # Chunks store the section label, not its id, so repeated labels are told apart by text, then by page.
+        # Each chunk is counted once.
+        chunks_by_section: dict[str, list[Chunk]] = {sec.id: [] for sec in sections}
+        section_keys = {sec.id: _match_key(sec.text or "") for sec in sections}
+        for c in chunks:
+            same_label = [sec for sec in sections if sec.section.lower() == c.section.lower()]
+            on_page = [sec for sec in same_label if sec.page_start <= c.page_start <= sec.page_end]
+            chunk_key = _match_key(c.text)[:60]
+            with_text = [sec for sec in on_page if chunk_key and chunk_key in section_keys[sec.id]]
+            owner = next(iter(with_text or on_page or same_label), None)
+            if owner:
+                chunks_by_section[owner.id].append(c)
         for sec in sections:
-            # Count chunks belonging to this section
-            sec_chunks = [
-                c
-                for c in chunks
-                if c.section.lower() == sec.section.lower()
-                or (c.page_start >= sec.page_start and c.page_end <= sec.page_end)
-            ]
+            sec_chunks = chunks_by_section[sec.id]
             text_len = len(sec.text or "")
             quality = (
                 "complete" if (len(sec_chunks) > 0 and text_len > 100) else ("sparse" if text_len > 0 else "empty")
@@ -161,7 +229,7 @@ def get_paper_sections(db: Session, paper_id: str, user_id: str) -> PaperSection
     )
 
 
-SUMMARY_CONFIG_VERSION = "3.0"
+SUMMARY_CONFIG_VERSION = "4.0"
 
 
 _ABBREV_SENT_GUARD = re.compile(
@@ -227,6 +295,7 @@ def _format_summary_section(section: str) -> str:
 
 def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user_id: str) -> PaperSummaryResponse:
     paper = _ensure_paper_access(db, paper_id, user_id)
+    _ensure_paper_ready(paper)
     run_id = paper.published_run_id or paper.current_run_id or ""
     resolved_title = paper.title or paper.original_filename or "Paper"
 
@@ -285,6 +354,8 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
         picked = _pick_usable_chunks(sel_chunks, 1)
         return picked[0][1][0] if picked else f"{default_tag} overview of {resolved_title}."
 
+    page_keys = _load_page_keys(db, paper.id, run_id)
+
     # Build structured summary points based on style
     points: list[SummaryPoint] = []
     overview = ""
@@ -311,7 +382,7 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
                             citation_id=idx,
                             paper_id=paper.id,
                             paper_title=paper.title,
-                            page_number=chunk.page_start,
+                            page_number=_page_of_quote(page_keys, chunk, quote),
                             section_title=sec_label,
                             quote=quote,
                         )
@@ -344,7 +415,7 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
                             citation_id=idx,
                             paper_id=paper.id,
                             paper_title=paper.title,
-                            page_number=chunk.page_start,
+                            page_number=_page_of_quote(page_keys, chunk, quote),
                             section_title=sec_label,
                             quote=quote,
                         )
@@ -377,7 +448,7 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
                             citation_id=idx,
                             paper_id=paper.id,
                             paper_title=paper.title,
-                            page_number=chunk.page_start,
+                            page_number=_page_of_quote(page_keys, chunk, quote),
                             section_title=sec_label,
                             quote=quote,
                         )
@@ -410,7 +481,7 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
                             citation_id=idx,
                             paper_id=paper.id,
                             paper_title=paper.title,
-                            page_number=chunk.page_start,
+                            page_number=_page_of_quote(page_keys, chunk, quote),
                             section_title=sec_label,
                             quote=quote,
                         )
@@ -443,7 +514,19 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
             updated_at=now,
         )
         db.add(new_summary)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Another request stored this summary first; replace its content with this equivalent result.
+        db.rollback()
+        _ensure_paper_access(db, paper_id, user_id)
+        cached = db.scalar(cached_stmt)
+        if cached is None:
+            raise
+        cached.overview = overview
+        cached.summary_json = json.dumps(summary_data)
+        cached.updated_at = now
+        db.commit()
 
     return PaperSummaryResponse(
         paper_id=paper.id,
@@ -459,11 +542,20 @@ def generate_paper_summary(db: Session, paper_id: str, style: SummaryStyle, user
 def compare_papers(
     db: Session, workspace_id: str, paper_a_id: str, paper_b_id: str, user_id: str
 ) -> ComparisonMatrixResponse:
+    if paper_a_id == paper_b_id:
+        raise AppException(
+            code=ErrorCode.UNPROCESSABLE,
+            message="Choose two different papers to compare.",
+            status_code=422,
+            details={"paper_id": paper_a_id},
+        )
     _ensure_workspace_access(db, workspace_id, user_id)
     paper_a = _ensure_paper_access(db, paper_a_id, user_id)
     paper_b = _ensure_paper_access(db, paper_b_id, user_id)
     if paper_a.workspace_id != workspace_id or paper_b.workspace_id != workspace_id:
         raise HTTPException(status_code=400, detail="Both papers must belong to the requested workspace.")
+    _ensure_paper_ready(paper_a)
+    _ensure_paper_ready(paper_b)
     run_a = paper_a.published_run_id or paper_a.current_run_id or ""
     run_b = paper_b.published_run_id or paper_b.current_run_id or ""
 
@@ -492,6 +584,9 @@ def compare_papers(
             .order_by(Chunk.chunk_index.asc())
         ).all()
     )
+
+    page_keys_a = _load_page_keys(db, paper_a.id, run_a)
+    page_keys_b = _load_page_keys(db, paper_b.id, run_b)
 
     dimensions_meta = [
         ("objectives", "Research Objectives & Target Problem", ["abstract", "intro"]),
@@ -658,7 +753,7 @@ def compare_papers(
                     citation_id=1,
                     paper_id=paper_a.id,
                     paper_title=paper_a.title,
-                    page_number=chunk_a.page_start,
+                    page_number=_page_of_quote(page_keys_a, chunk_a, chunk_a.text[:80]),
                     section_title=chunk_a.section.replace("_", " ").capitalize(),
                     quote=chunk_a.text[:80].strip(),
                 )
@@ -673,7 +768,7 @@ def compare_papers(
                     citation_id=2,
                     paper_id=paper_b.id,
                     paper_title=paper_b.title,
-                    page_number=chunk_b.page_start,
+                    page_number=_page_of_quote(page_keys_b, chunk_b, chunk_b.text[:80]),
                     section_title=chunk_b.section.replace("_", " ").capitalize(),
                     quote=chunk_b.text[:80].strip(),
                 )
@@ -789,8 +884,22 @@ def compare_papers(
     )
 
 
+def _quote_around(text: str, start: int, end: int) -> str:
+    """Return the sentence containing text[start:end], cut to whole words when it is very long."""
+    breaks = [m.end() for m in _SENTENCE_BREAK.finditer(text)]
+    left = max([0, *(b for b in breaks if b <= start)])
+    right = min([len(text), *(b for b in breaks if b >= end)])
+    if start - left > 120:
+        left = text.rfind(" ", left, start - 100) + 1 or start
+    if right - end > 120:
+        cut = text.find(" ", end + 100, right)
+        right = cut if cut != -1 else right
+    return re.sub(r"\s+", " ", text[left:right]).strip()
+
+
 def extract_experiments(db: Session, paper_id: str, user_id: str) -> ExperimentExtractResponse:
     paper = _ensure_paper_access(db, paper_id, user_id)
+    _ensure_paper_ready(paper)
     run_id = paper.published_run_id or paper.current_run_id or ""
 
     chunk_stmt = (
@@ -804,6 +913,7 @@ def extract_experiments(db: Session, paper_id: str, user_id: str) -> ExperimentE
         .order_by(Chunk.chunk_index.asc())
     )
     chunks = list(db.scalars(chunk_stmt).all())
+    page_keys = _load_page_keys(db, paper.id, run_id)
 
     # Look for experimental/results chunks
     exp_chunks = [
@@ -823,12 +933,17 @@ def extract_experiments(db: Session, paper_id: str, user_id: str) -> ExperimentE
     for idx, c in enumerate(exp_chunks, start=1):
         if len(records) >= 4:
             break
-        found_metrics: list[ExperimentMetric] = []
-        for match in metric_pat.finditer(c.text):
+        # A record carries one page reference, so metrics on different pages become separate records.
+        metrics_by_page: dict[int, tuple[list[ExperimentMetric], list[str]]] = {}
+        for match in islice(metric_pat.finditer(c.text), 3):
+            quote = _quote_around(c.text, match.start(), match.end())
+            page_metrics, page_quotes = metrics_by_page.setdefault(_page_of_quote(page_keys, c, quote), ([], []))
+            if quote not in page_quotes:
+                page_quotes.append(quote)
             m_name = match.group(1).strip()
             val = match.group(2).replace(",", "").strip()
             unit = match.group(3)
-            found_metrics.append(
+            page_metrics.append(
                 ExperimentMetric(
                     metric_name=m_name.upper()
                     if m_name.lower() in ["bleu", "rouge", "auc", "mrr", "ndcg", "f1"]
@@ -838,11 +953,11 @@ def extract_experiments(db: Session, paper_id: str, user_id: str) -> ExperimentE
                     raw_excerpt=match.group(0),
                 )
             )
-            if len(found_metrics) >= 3:
-                break
 
         # Only register an experiment record when real quantitative metrics were detected
-        if found_metrics:
+        for page, (found_metrics, evidence_quotes) in sorted(metrics_by_page.items()):
+            if len(records) >= 4:
+                break
             # Extract actual conditions if stated in the text
             conditions: dict[str, str] = {}
             for cond_label, pattern in [
@@ -867,7 +982,7 @@ def extract_experiments(db: Session, paper_id: str, user_id: str) -> ExperimentE
 
             records.append(
                 ExperimentRecord(
-                    experiment_id=f"exp-{paper_id[:8]}-{idx}",
+                    experiment_id=f"exp-{paper_id[:8]}-{idx}" + (f"-p{page}" if len(metrics_by_page) > 1 else ""),
                     paper_id=paper_id,
                     task="Empirical Evaluation & Performance",
                     method=c.section.replace("_", " ").capitalize(),
@@ -878,9 +993,9 @@ def extract_experiments(db: Session, paper_id: str, user_id: str) -> ExperimentE
                         citation_id=idx,
                         paper_id=paper.id,
                         paper_title=paper.title,
-                        page_number=c.page_start,
+                        page_number=page,
                         section_title=c.section.replace("_", " ").capitalize(),
-                        quote=c.text[:90].strip(),
+                        quote=" … ".join(evidence_quotes),
                     ),
                 )
             )
@@ -914,24 +1029,12 @@ def generate_docx_report(
                 status_code=400,
                 detail="Every report paper must belong to the requested workspace.",
             )
+        _ensure_paper_ready(paper)
     reports_dir = _get_reports_dir(data_dir)
 
-    safe_title = (title or "").strip() or "Research Intelligence Synthesis Report"
+    safe_title = _xml_safe_text(title or "").strip() or "Research Intelligence Synthesis Report"
     report_id = str(uuid.uuid4())
     now = utcnow_iso()
-
-    # Initial report record
-    report_record = Report(
-        id=report_id,
-        workspace_id=workspace_id,
-        title=safe_title,
-        summary_style=summary_style,
-        paper_ids_json=json.dumps(paper_ids),
-        status="generating",
-        created_at=now,
-    )
-    db.add(report_record)
-    db.flush()
 
     # Generate document
     doc = Document()
@@ -939,7 +1042,9 @@ def generate_docx_report(
     # Title & Subtitle
     h_title = doc.add_heading(safe_title, level=0)
     h_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_sub = doc.add_paragraph(f"Generated by ResearchMind AI | Workspace: {workspace.name} | Date: {now[:10]}")
+    p_sub = doc.add_paragraph(
+        f"Generated by ResearchMind AI | Workspace: {_xml_safe_text(workspace.name)} | Date: {now[:10]}"
+    )
     p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
     doc.add_paragraph()
 
@@ -954,7 +1059,7 @@ def generate_docx_report(
 
     for pid in paper_ids:
         try:
-            summary = generate_paper_summary(db, pid, summary_style, user_id)
+            summary = _xml_safe(generate_paper_summary(db, pid, summary_style, user_id))
             doc.add_heading(f"Paper: {summary.paper_title}", level=2)
             overview_citation = next(
                 (citation for point in summary.points for citation in point.citations if citation.quote),
@@ -978,14 +1083,21 @@ def generate_docx_report(
                     all_citations.append(c)
                     p.add_run(f" [{c.citation_id}]").italic = True
         except Exception:
-            continue
+            db.rollback()
+            logger.exception("Report summary failed for paper %s", pid)
+            doc.add_paragraph("The summary of one selected paper could not be generated and is missing here.")
 
     # 2. Cross-Paper Comparison Matrix
     if include_comparison and len(paper_ids) >= 2:
         doc.add_heading("2. Cross-Paper Comparison Matrix", level=1)
         try:
-            matrix = compare_papers(db, workspace_id, paper_ids[0], paper_ids[1], user_id)
+            matrix = _xml_safe(compare_papers(db, workspace_id, paper_ids[0], paper_ids[1], user_id))
             doc.add_paragraph(matrix.overall_synthesis)
+            if len(paper_ids) > 2:
+                doc.add_paragraph(
+                    f"This matrix compares only the first two of {len(paper_ids)} selected papers: "
+                    f"{matrix.paper_a_title} and {matrix.paper_b_title}."
+                )
 
             table = doc.add_table(rows=1, cols=4)
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -1038,7 +1150,7 @@ def generate_docx_report(
 
         for pid in paper_ids:
             try:
-                exp_res = extract_experiments(db, pid, user_id)
+                exp_res = _xml_safe(extract_experiments(db, pid, user_id))
                 for rec in exp_res.experiments:
                     r_cells = exp_table.add_row().cells
                     r_cells[0].text = (exp_res.paper_title or "Paper")[:30]
@@ -1055,7 +1167,9 @@ def generate_docx_report(
                     else:
                         r_cells[4].text = "Unlinked"
             except Exception:
-                continue
+                db.rollback()
+                logger.exception("Report experiment extraction failed for paper %s", pid)
+                doc.add_paragraph("The experiments of one selected paper could not be extracted and are missing here.")
 
         doc.add_paragraph()
 
@@ -1076,10 +1190,20 @@ def generate_docx_report(
 
     try:
         file_size = out_path.stat().st_size
-        report_record.storage_path = str(out_path)
-        report_record.file_size_bytes = file_size
-        report_record.status = "completed"
-        report_record.completed_at = utcnow_iso()
+        db.add(
+            Report(
+                id=report_id,
+                workspace_id=workspace_id,
+                title=safe_title,
+                summary_style=summary_style,
+                paper_ids_json=json.dumps(paper_ids),
+                status="completed",
+                storage_path=str(out_path),
+                file_size_bytes=file_size,
+                created_at=now,
+                completed_at=utcnow_iso(),
+            )
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -1142,6 +1266,7 @@ def get_model_lab_reports() -> ModelLabReportsResponse:
             try:
                 return json.loads(p.read_text(encoding="utf-8"))
             except Exception:
+                logger.exception("Model Lab report %s could not be read", filename)
                 return None
         return None
 

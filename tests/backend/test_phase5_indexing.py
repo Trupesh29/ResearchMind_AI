@@ -1383,12 +1383,15 @@ def test_competing_workers_negative_control_pre_repair_conflict(p5_env):
         )
         assert idx1.version == 1
 
-        # Simulate collision: final v2 directory already exists unexpectedly
+        # Simulate collision: final v2 directory appears after this build has chosen version 2
         ws_base = data_dir / "indexes" / ws_id
         v2_dir = ws_base / "v2"
-        v2_dir.mkdir(parents=True, exist_ok=True)
         sentinel_file = v2_dir / "sentinel.txt"
-        sentinel_file.write_text("must not be overwritten")
+
+        def create_collision(_staging_dir, next_version):
+            assert next_version == 2
+            v2_dir.mkdir(parents=True, exist_ok=True)
+            sentinel_file.write_text("must not be overwritten")
 
         # Adding a new chunk so there are eligible chunks to publish
         db.add(
@@ -1418,6 +1421,7 @@ def test_competing_workers_negative_control_pre_repair_conflict(p5_env):
                 target_run_id="run-neg-1",
                 data_dir=data_dir,
                 max_retries=1,
+                _pause_hook=create_collision,
             )
         assert "already exists" in str(exc_info.value) or isinstance(exc_info.value, PublicationConflictError)
 

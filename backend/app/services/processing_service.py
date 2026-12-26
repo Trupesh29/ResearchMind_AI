@@ -677,6 +677,13 @@ def get_paper_chunks(
                 cursor_val = int(raw_c)
             except ValueError:
                 cursor_val = None
+        if cursor_val is None:
+            raise AppException(
+                code=ErrorCode.INVALID_REQUEST,
+                message="Invalid pagination cursor.",
+                status_code=400,
+                details={"cursor": raw_c[:100]},
+            )
 
     query = db.query(Chunk).filter(
         Chunk.paper_id == paper_id,

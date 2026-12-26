@@ -27,12 +27,16 @@ export const WorkspaceModal: React.FC<WorkspaceModalProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const previouslyFocusedElement = useRef<HTMLElement | null>(null);
+  // Read through a ref so that saving or a parent re-render never re-runs the opening effect,
+  // which resets the form.
+  const latest = useRef({ initialName, initialDescription, isSubmitting, onClose });
+  latest.current = { initialName, initialDescription, isSubmitting, onClose };
 
   useEffect(() => {
     if (isOpen) {
       previouslyFocusedElement.current = document.activeElement as HTMLElement;
-      setName(initialName);
-      setDescription(initialDescription);
+      setName(latest.current.initialName);
+      setDescription(latest.current.initialDescription);
       setError(null);
       setIsSubmitting(false);
 
@@ -41,9 +45,9 @@ export const WorkspaceModal: React.FC<WorkspaceModalProps> = ({
       }, 50);
 
       const handleKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape" && !isSubmitting) {
+        if (e.key === "Escape" && !latest.current.isSubmitting) {
           e.preventDefault();
-          onClose();
+          latest.current.onClose();
         }
 
         // Trap focus inside modal
@@ -79,12 +83,18 @@ export const WorkspaceModal: React.FC<WorkspaceModalProps> = ({
         }
       };
     }
-  }, [isOpen, initialName, initialDescription, isSubmitting, onClose]);
+  }, [isOpen]);
+
+  // The input is disabled while saving and loses focus; return it when the save fails.
+  useEffect(() => {
+    if (error && !isSubmitting) inputRef.current?.focus();
+  }, [error, isSubmitting]);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const trimmed = name.trim();
     if (!trimmed) {
       setError("Workspace name is required.");

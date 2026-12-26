@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
-from backend.app.schemas.retrieval import RetrievalPassage
+from backend.app.schemas.retrieval import MAX_QUERY_LENGTH, MAX_SELECTED_PAPERS, RetrievalPassage
 
 
 class CitationItem(BaseModel):
@@ -28,8 +28,10 @@ class CitationItem(BaseModel):
 
 class ResearchQueryRequest(BaseModel):
     workspace_id: str = Field(description="Workspace owning the requested papers")
-    query: str = Field(min_length=1, max_length=2000, description="User research question")
-    selected_paper_ids: List[str] = Field(min_length=1, description="Explicitly selected ready paper IDs")
+    query: str = Field(min_length=1, max_length=MAX_QUERY_LENGTH, description="User research question")
+    selected_paper_ids: List[str] = Field(
+        min_length=1, max_length=MAX_SELECTED_PAPERS, description="Explicitly selected ready paper IDs"
+    )
     mode: Literal["concise", "detailed", "comparison"] = Field(
         default="concise",
         description="Response depth: concise overview, detailed analysis, or cross-paper comparison",
