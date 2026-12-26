@@ -11,6 +11,7 @@ Tests for Week 4 Grounded Research Assistant:
 
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -1691,3 +1692,100 @@ def test_citation_renumbering_and_generator_ids_avoid_plain_pub_ref_collision(mo
     assert [c.citation_id for c in hosted_cits] == ["[1]", "[3]"]
     assert [c.page_number for c in hosted_cits] == [1, 2]
     assert "Sparse attention [2] reduces memory usage on long sequences. [3]" in ans
+
+
+def test_incidental_single_term_overlap_abstains_on_unrelated_query():
+    """A multi-term out-of-domain query with only 1 incidental word match must abstain."""
+    from backend.app.core.config import Settings
+
+    passage = RetrievalPassage(
+        chunk_id="ch-incidental",
+        paper_id="paper-cohan",
+        paper_title="Structural Scaffolds for Citation Intent Classification",
+        page_number=4,
+        section_title="Definitions",
+        text="Locally high-temperature melting regions can act as permanent termination sites [6-9].",
+        score=0.016,
+    )
+    settings = Settings(NLI_VERIFIER_ENABLED=False, _env_file=None)
+    ans, is_abs, cits, meta = AssistantService.generate_grounded_answer_with_metadata(
+        "What is the melting point of titanium dioxide and its crystal lattice constant?",
+        [passage],
+        mode="concise",
+        settings=settings,
+    )
+    assert is_abs is True
+    assert "insufficient evidence" in ans.lower()
+    assert meta["verification_mode"] == "not_applicable"
+    assert len(cits) == 1
+
+
+def test_extractive_answer_includes_numeric_multi_term_sentence_with_page():
+    """Extractive mode preserves passage order and includes the multi-term numeric sentence with exact page provenance."""
+    from backend.app.core.config import Settings
+
+    passages = [
+        RetrievalPassage(
+            chunk_id="ch-rank-1",
+            paper_id="paper-dpr",
+            paper_title="Dense Passage Retrieval",
+            page_number=5,
+            section_title="Experiments",
+            text="BM25 parameters b = 0.4 and k1 = 0.9 are tuned using development sets.",
+            score=0.95,
+        ),
+        RetrievalPassage(
+            chunk_id="ch-rank-2",
+            paper_id="paper-dpr",
+            paper_title="Dense Passage Retrieval",
+            page_number=5,
+            section_title="Main Results",
+            text="The gap is especially large when k is small (e.g., 78.4% vs. 59.1% for top-20 accuracy on Natural Questions).",
+            score=0.90,
+        ),
+    ]
+    settings = Settings(NLI_VERIFIER_ENABLED=False, _env_file=None)
+    ans, is_abs, cits, _ = AssistantService.generate_grounded_answer_with_metadata(
+        "What Top-20 retrieval accuracy does Single DPR achieve on Natural Questions compared to BM25?",
+        passages,
+        mode="concise",
+        settings=settings,
+    )
+    assert is_abs is False
+    assert "78.4% vs. 59.1% for top-20 accuracy on Natural Questions" in ans
+    assert any(c.page_number == 5 and "78.4%" in c.exact_quote for c in cits)
+
+
+@pytest.mark.parametrize(
+    ("query", "text"),
+    [
+        ("What datasets?", "Every run uses the SQuAD dataset."),
+        ("What metric?", "All reported metrics follow the official script."),
+        ("Which studies?", "This study covers four hospitals."),
+        ("Which indexes and caches?", "The index is built once and the cache holds it."),
+    ],
+)
+def test_singular_and_plural_query_terms_do_not_cause_false_abstention(query, text):
+    """Whole-word matching must still treat 'datasets' and 'dataset' as the same term."""
+    from backend.app.core.config import Settings
+
+    passage = RetrievalPassage(
+        chunk_id="ch-plural",
+        paper_id="paper-plural",
+        paper_title="Plural Paper",
+        page_number=2,
+        section_title="Methods",
+        text=text,
+        score=0.016,
+    )
+    assert AssistantService.evaluate_abstention_need(query, [passage]) == (False, "")
+
+    ans, is_abs, cits, _ = AssistantService.generate_grounded_answer_with_metadata(
+        query,
+        [passage],
+        mode="concise",
+        settings=Settings(NLI_VERIFIER_ENABLED=False, _env_file=None),
+    )
+    assert is_abs is False
+    assert text.split(".")[0] in ans
+    assert cits[0].page_number == 2
