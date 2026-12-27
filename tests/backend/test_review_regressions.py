@@ -18,6 +18,7 @@ from backend.app.main import app
 from backend.app.schemas.retrieval import RetrievalPassage
 from backend.app.services import nli_verifier
 from backend.app.services.assistant_service import AssistantService
+from backend.app.services.extraction_service import extract_pdf
 from backend.app.services.index_service import acquire_workspace_publication_slot
 from backend.app.services.sectioning_service import identify_heading, section_pages
 from tests.backend.test_audit_regressions import _ask, _seed, soft_client  # noqa: F401
@@ -233,3 +234,66 @@ def test_r07_changed_number_is_still_rejected(monkeypatch):
     citations, _, pairs = _claim_check(monkeypatch, "Sparse attention reduces memory usage by 90% [1].")
     assert pairs
     assert citations == []
+
+
+# --- R09: the title is the largest text at the top of page 1, not whatever comes first ---
+
+
+def _first_page_metadata(tmp_path, *lines):
+    """Extract a one-page PDF drawn from (y, font size, text) lines, in that order."""
+    path = tmp_path / "paper.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page()
+        for y, size, text in lines:
+            page.insert_text((72, y), text, fontsize=size)
+        # arXiv prints its identifier sideways in the margin, larger than most titles
+        page.insert_text((30, 600), "arXiv:1706.03762v7 [cs.CL] 2 Aug 2023", fontsize=20, rotate=90)
+        for i in range(12):
+            page.insert_text((72, 320 + 14 * i), "Body text of the paper that says nothing about a title.", fontsize=10)
+        doc.save(path)
+    return extract_pdf(path).metadata
+
+
+def test_r09_notice_above_the_title_is_not_the_title(tmp_path):
+    meta = _first_page_metadata(
+        tmp_path,
+        (60, 12, "Permission is granted to reproduce the tables in this paper."),
+        (140, 17, "Attention Is All You Need"),
+        (200, 10, "Ashish Vaswani"),
+    )
+    assert meta.title == "Attention Is All You Need"
+    assert meta.sources["title"]["page_number"] == 1
+    assert "Attention" in meta.sources["title"]["evidence"]
+
+
+def test_r09_title_in_two_blocks_below_a_journal_header_is_joined(tmp_path):
+    meta = _first_page_metadata(
+        tmp_path,
+        (40, 8, "Journal of Machine Learning Research 21 (2020) 1-67"),
+        (100, 14, "Exploring the Limits of Transfer Learning with a"),
+        (135, 14, "Text-to-Text Transformer"),
+        (180, 11, "Colin Raffel"),
+    )
+    assert meta.title == "Exploring the Limits of Transfer Learning with a Text-to-Text Transformer"
+
+
+def test_r09_title_below_a_header_is_not_read_as_an_author(tmp_path):
+    meta = _first_page_metadata(
+        tmp_path, (40, 8, "Proceedings of a conference, pages 1-9"), (120, 16, "Deep Residual Learning")
+    )
+    assert meta.title == "Deep Residual Learning"
+    assert meta.authors == []
+
+
+def test_r09_single_large_letter_is_not_the_title(tmp_path):
+    meta = _first_page_metadata(
+        tmp_path, (80, 16, "A Study of Drop Capitals"), (120, 10, "Jane Doe"), (260, 40, "T")
+    )
+    assert meta.title == "A Study of Drop Capitals"
+    assert meta.authors == ["Jane Doe"]
+
+
+def test_r09_first_block_is_used_when_no_text_stands_out(tmp_path):
+    meta = _first_page_metadata(tmp_path, (80, 10, "A Plain Manuscript Title"), (120, 10, "Jane Doe"))
+    assert meta.title == "A Plain Manuscript Title"
+    assert meta.authors == ["Jane Doe"]

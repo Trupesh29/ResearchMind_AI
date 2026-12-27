@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -161,6 +162,7 @@ def extract_pdf(pdf_path: Path | str) -> ExtractionResult:
         readable_pages = 0
 
         first_page_text = ""
+        title_candidate: tuple[str, str] | None = None
 
         for page_idx in range(page_count):
             page_num = page_idx + 1  # 1-based
@@ -177,6 +179,7 @@ def extract_pdf(pdf_path: Path | str) -> ExtractionResult:
 
             if page_idx == 0:
                 first_page_text = raw_text
+                title_candidate = _find_prominent_title(page)
 
             # Extract text blocks
             # page.get_text("blocks") returns (x0, y0, x1, y1, text, block_no, block_type)
@@ -281,7 +284,9 @@ def extract_pdf(pdf_path: Path | str) -> ExtractionResult:
 
         # Extract metadata with provenance
         doc_meta = doc.metadata or {}
-        extracted_metadata = _extract_metadata_with_provenance(doc_meta, first_page_text, extracted_pages)
+        extracted_metadata = _extract_metadata_with_provenance(
+            doc_meta, first_page_text, extracted_pages, title_candidate
+        )
 
         version_str = getattr(fitz, "VersionBind", getattr(fitz, "__version__", "1.24.x"))
 
@@ -301,10 +306,50 @@ def extract_pdf(pdf_path: Path | str) -> ExtractionResult:
             doc.close()
 
 
+def _find_prominent_title(page: fitz.Page) -> tuple[str, str] | None:
+    """Return (title, block id) for the largest text in the top half of the page.
+
+    Journal headers and permission notices often come before the title. None means that
+    no text stands out from the body text.
+    """
+    lines: list[tuple[int, float, str, float]] = []  # block number, font size, text, bottom edge
+    chars_by_size: Counter[float] = Counter()
+    # Same block numbering as get_text("blocks"), with ligatures spelled out
+    flags = fitz.TEXTFLAGS_BLOCKS & ~fitz.TEXT_PRESERVE_LIGATURES
+    for block in page.get_text("dict", flags=flags)["blocks"]:
+        for line in block.get("lines", []):
+            text = " ".join("".join(span["text"] for span in line["spans"]).split())
+            # Sideways text is a margin stamp such as arXiv's; a lone letter is a drop capital
+            if line["dir"][0] < 0.99 or len(text) < 2:
+                continue
+            size = round(max(line["spans"], key=lambda span: len(span["text"].strip()))["size"], 1)
+            chars_by_size[size] += len(text)
+            lines.append((block["number"], size, text, line["bbox"][3]))
+
+    upper = [line for line in lines if line[3] <= page.rect.height / 2]
+    if not upper:
+        return None
+    largest = max(line[1] for line in upper)
+    if largest <= chars_by_size.most_common(1)[0][0] * 1.1:
+        return None
+
+    start = next(i for i, line in enumerate(upper) if line[1] == largest)
+    title_lines = []
+    for line in upper[start:]:
+        if abs(line[1] - largest) > 0.5:
+            break
+        title_lines.append(line[2])
+    title = " ".join(title_lines)
+    if not 5 < len(title) <= 300 or _is_generic_title(title):
+        return None
+    return title, f"p1_b{upper[start][0]}"
+
+
 def _extract_metadata_with_provenance(
     doc_meta: dict[str, Any],
     first_page_text: str,
     pages: list[ExtractedPage],
+    title_candidate: tuple[str, str] | None = None,
 ) -> ExtractedMetadata:
     """Extract metadata while strictly tracking the source ('pdf', 'text', 'inferred').
 
@@ -321,6 +366,9 @@ def _extract_metadata_with_provenance(
     if raw_title and raw_title.strip() and not _is_generic_title(raw_title.strip()):
         title = raw_title.strip()
         sources["title"] = ProvenanceInfo("pdf", file_property="title", evidence=title)
+    elif title_candidate:
+        title, title_block_id = title_candidate
+        sources["title"] = ProvenanceInfo("text", page_number=1, block_id=title_block_id, evidence=title)
     elif pages and pages[0].blocks:
         first_block_text = pages[0].blocks[0].text.strip()
         if len(first_block_text) > 5 and len(first_block_text.splitlines()) <= 4:
@@ -338,7 +386,12 @@ def _extract_metadata_with_provenance(
         if parsed:
             authors = parsed
             sources["authors"] = ProvenanceInfo("pdf", file_property="author", evidence=raw_author.strip())
-    elif pages and len(pages[0].blocks) > 1:
+    elif (
+        pages
+        and len(pages[0].blocks) > 1
+        # The second block can only hold the authors when the title is the first one
+        and sources.get("title", {}).get("block_id") in (None, pages[0].blocks[0].id)
+    ):
         second_block = pages[0].blocks[1]
         second_block_text = second_block.text.strip()
         if (

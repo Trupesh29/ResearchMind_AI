@@ -212,16 +212,17 @@ A second review found defects that sections 2–9 had missed. The high and mediu
 | R06 | Medium | The claim-check label vanished when the page reloaded a new conversation. | The label is saved with the message (migration `0014`). Test also in `assistant.test.tsx`. |
 | R07 | Medium | Sentences copied word for word were each checked by the model: 13 s for one answer, now 0.1 s. | Exact copies skip the model and are labelled "Quoted word for word from the paper". Anything reworded is still checked. |
 | R08 | Medium | The launcher discarded all backend and worker output. | Output goes to `logs/`. Test in `test_launcher_script.py`. |
+| R09 | Medium | Found later, while testing with a new paper. Without a title in the PDF's own metadata, the first text on page 1 became the title: a permission notice for "Attention Is All You Need", the journal header for T5. | The largest text in the top half of page 1 is used. If nothing stands out, the first text is still used. |
 
 **After updating:**
 
 - Run migration `0014`. `start_local.ps1` does this by itself; `start_backend.ps1` does not.
-- Reprocess existing papers to give them the corrected sections.
+- Reprocess existing papers to give them the corrected sections and titles.
 - Answers saved before this change show no claim-check label.
 
 **Existing tests changed:** the expected migration head is `0014`. In `test_week4_assistant.py`, one passage was lengthened so its claims are no longer exact copies, and one exact copy now expects `verbatim`.
 
-**Limits:** process start times are read only on Windows. Lettered appendices ("A Proofs") after the references are still treated as references.
+**Limits:** process start times are read only on Windows. Lettered appendices ("A Proofs") after the references are still treated as references. A journal name printed larger than the title would be taken as the title.
 
 ### Checks
 
@@ -232,3 +233,4 @@ A second review found defects that sections 2–9 had missed. The high and mediu
 | `ruff check --select F821,F811,F841,E9` | passed |
 | Migration `0014` up, down and up again; models compared with the result | exit 0, 0 differences |
 | Browser suite, `-RequireWeek6` | exit 0; the evidence files it overwrites were restored |
+| After R09: backend tests; titles of the 7 papers on this machine | 492 passed, exit 0; all 7 correct. Browser suite: exit 0 when run alone |
