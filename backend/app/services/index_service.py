@@ -153,7 +153,8 @@ def verify_publication_slot_ownership(
         with open(meta_path, "r", encoding="utf-8") as f:
             data = json.load(f)
         return data.get("owner_token") == owner_token
-    except Exception:
+    except Exception as exc:
+        logger.warning(f"Publication slot of workspace {workspace_id} could not be read: {type(exc).__name__}: {exc}")
         return False
 
 
@@ -396,6 +397,22 @@ def acquire_workspace_publication_slot(
             release_workspace_publication_slot(workspace_id, ws_dir, owner_token)
         if not _bypass_thread_lock and acquired_thread:
             t_lock.release()
+
+
+def _rename_when_released(source: Path, target: Path, timeout: float = 5.0) -> None:
+    """Rename a folder, waiting while another program has one of its files open.
+
+    Windows refuses the rename during that time. Virus scanners open new files for a moment.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            source.rename(target)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 def compute_file_sha256(file_path: Path | str) -> str:
@@ -1199,7 +1216,7 @@ def build_and_publish_workspace_index(
                     raise CrashBoundaryException("Simulated crash before promotion")
 
                 # 11. Atomic directory promotion to final path
-                staging_dir.rename(final_dir)
+                _rename_when_released(staging_dir, final_dir)
 
                 if _crash_boundary == "after_promotion":
                     if final_dir.exists():

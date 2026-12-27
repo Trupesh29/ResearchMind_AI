@@ -2,26 +2,35 @@
 
 import asyncio
 import json
+import logging
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import fitz
 import httpx
 import pytest
 
 from backend.app.core.config import Settings
-from backend.app.db.models import Message
+from backend.app.db.models import Message, ProcessingJob
 from backend.app.main import app
 from backend.app.schemas.retrieval import RetrievalPassage
 from backend.app.services import nli_verifier
 from backend.app.services.assistant_service import AssistantService
 from backend.app.services.extraction_service import extract_pdf
-from backend.app.services.index_service import acquire_workspace_publication_slot
+from backend.app.services.index_service import (
+    _rename_when_released,
+    acquire_workspace_publication_slot,
+    build_and_publish_workspace_index,
+    verify_index_artifacts_integrity,
+    verify_publication_slot_ownership,
+)
 from backend.app.services.sectioning_service import identify_heading, section_pages
 from tests.backend.test_audit_regressions import _ask, _seed, soft_client  # noqa: F401
+from worker.engine import WorkerEngine
 
 # --- R01: follow-up questions ----------------------------------------------------------------------
 
@@ -297,3 +306,88 @@ def test_r09_first_block_is_used_when_no_text_stands_out(tmp_path):
     meta = _first_page_metadata(tmp_path, (80, 10, "A Plain Manuscript Title"), (120, 10, "Jane Doe"))
     assert meta.title == "A Plain Manuscript Title"
     assert meta.authors == ["Jane Doe"]
+
+
+# --- R10: the worker log holds the real reason for a failure, the user sees a safe message ----------
+
+
+@pytest.fixture
+def enabled_loggers(monkeypatch):
+    # Running the migrations inside the test process makes Alembic disable every existing logger
+    for name in ("worker.engine", "backend.app.services.index_service"):
+        monkeypatch.setattr(logging.getLogger(name), "disabled", False)
+
+
+@pytest.mark.parametrize(
+    "stage, broken",
+    [
+        ("validating", "hashlib.sha256"),
+        ("extracting", "backend.app.services.extraction_service.extract_pdf"),
+        ("sectioning", "backend.app.services.sectioning_service.section_pages"),
+        ("chunking", "backend.app.services.chunking_service.chunk_document_sections"),
+        ("indexing", "backend.app.services.index_service.build_and_publish_workspace_index"),
+    ],
+)
+def test_r10_failed_stage_logs_the_real_error(
+    soft_client, db_session, isolated_env, enabled_loggers, monkeypatch, caplog, stage, broken  # noqa: F811
+):
+    ws_id, _ = _seed(db_session, count=1, publish=False)
+    with fitz.open() as doc:
+        doc.new_page().insert_text((72, 72), "Attention mechanisms in transformer models.")
+        pdf = doc.tobytes()
+    upload = soft_client.post(
+        "/api/papers", data={"workspace_id": ws_id}, files={"files": ("r10.pdf", pdf, "application/pdf")}
+    )
+    paper_id = upload.json()["papers"][0]["id"]
+
+    def refuse(*args, **kwargs):
+        raise OSError("[WinError 5] Access is denied: 'C:/private/index.faiss'")
+
+    monkeypatch.setattr(broken, refuse)
+    worker = WorkerEngine(settings=isolated_env["settings"])
+    while worker.run_once():
+        pass
+
+    job = db_session.query(ProcessingJob).filter_by(paper_id=paper_id, stage=stage).one()
+    assert job.status == "failed"
+    assert job.error_message == "An error occurred during document processing."
+    logged = [r for r in caplog.records if r.name == "worker.engine" and r.exc_info]
+    assert any(job.id in r.getMessage() and "Access is denied" in str(r.exc_info[1]) for r in logged)
+
+
+def test_r10_unreadable_publication_slot_is_logged(tmp_path, enabled_loggers, caplog):
+    slot = tmp_path / ".publication_slot"
+    slot.mkdir()
+    (slot / "slot_meta.json").write_text("{not json")
+    assert verify_publication_slot_ownership("r10", tmp_path, "token") is False
+    assert "JSONDecodeError" in caplog.text
+
+
+# --- R11: another program reading a new index file, such as a virus scan, must not fail the paper ----
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows refuses to rename a folder with an open file")
+def test_r11_index_is_published_after_another_program_lets_go_of_its_file(db_session, isolated_env):
+    ws_id, _ = _seed(db_session, count=1, publish=False)
+
+    def scan_index_file(staging_dir, version):
+        scanned = open(staging_dir / "index.faiss", "rb")
+        threading.Timer(0.3, scanned.close).start()
+
+    index = build_and_publish_workspace_index(db_session, ws_id, _pause_hook=scan_index_file)
+
+    assert index.status == "active"
+    assert verify_index_artifacts_integrity(index, db=db_session)
+
+
+def test_r11_rename_gives_up_when_the_file_stays_open(tmp_path, monkeypatch):
+    attempts = []
+
+    def refuse(self, target):
+        attempts.append(target)
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(Path, "rename", refuse)
+    with pytest.raises(PermissionError):
+        _rename_when_released(tmp_path / "a", tmp_path / "b", timeout=0.2)
+    assert len(attempts) > 1

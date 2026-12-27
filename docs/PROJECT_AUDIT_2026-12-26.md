@@ -213,6 +213,8 @@ A second review found defects that sections 2–9 had missed. The high and mediu
 | R07 | Medium | Sentences copied word for word were each checked by the model: 13 s for one answer, now 0.1 s. | Exact copies skip the model and are labelled "Quoted word for word from the paper". Anything reworded is still checked. |
 | R08 | Medium | The launcher discarded all backend and worker output. | Output goes to `logs/`. Test in `test_launcher_script.py`. |
 | R09 | Medium | Found later, while testing with a new paper. Without a title in the PDF's own metadata, the first text on page 1 became the title: a permission notice for "Attention Is All You Need", the journal header for T5. | The largest text in the top half of page 1 is used. If nothing stands out, the first text is still used. |
+| R10 | Medium | Found while tracing R11. When validating, extracting, sectioning, chunking or indexing failed, the real error was logged nowhere. The user only saw "An error occurred during document processing." | The worker logs the full error. The user still sees the safe message. |
+| R11 | Medium | One test upload failed at the indexing step. Windows refuses to rename a new index folder while another program, such as a virus scanner, has one of its files open. One refusal failed the whole paper. | The rename is retried for up to 5 seconds. |
 
 **After updating:**
 
@@ -224,6 +226,8 @@ A second review found defects that sections 2–9 had missed. The high and mediu
 
 **Limits:** process start times are read only on Windows. Lettered appendices ("A Proofs") after the references are still treated as references. A journal name printed larger than the title would be taken as the title.
 
+**R11 is the likely cause, not a proven one.** The failed upload left no log. Holding an index file open for 50 ms gives the same message, at the same step, with no saved index. It never failed by itself again: not in 412 repeats of the indexing step, 1,366 folder renames or 8 fresh uploads made before the retry was added.
+
 ### Checks
 
 | Check | Result |
@@ -234,3 +238,4 @@ A second review found defects that sections 2–9 had missed. The high and mediu
 | Migration `0014` up, down and up again; models compared with the result | exit 0, 0 differences |
 | Browser suite, `-RequireWeek6` | exit 0; the evidence files it overwrites were restored |
 | After R09: backend tests; titles of the 7 papers on this machine | 492 passed, exit 0; all 7 correct. Browser suite: exit 0 when run alone |
+| After R10 and R11: backend tests; browser suite run alone | 500 passed, one of them on a rerun after a stress test had overwritten the evidence file it reads; exit 0 |

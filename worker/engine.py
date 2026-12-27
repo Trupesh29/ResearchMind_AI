@@ -385,6 +385,7 @@ class WorkerEngine:
                                 if actual_sha != expected_sha256:
                                     validation_error = "File hash on disk does not match recorded document hash."
                     except Exception as exc:
+                        logger.exception(f"Validating stage failed for paper {paper_id} job {job_id}")
                         validation_error = sanitize_error_message(exc, storage_path=storage_path)
         finally:
             active_lease = heartbeat.stop()
@@ -483,6 +484,7 @@ class WorkerEngine:
         except extraction_service.UnsupportedTextError as ute:
             extraction_error = sanitize_error_message(ute, storage_path=storage_path)
         except Exception as exc:
+            logger.exception(f"Extracting stage failed for paper {paper_id} job {job_id}")
             extraction_error = sanitize_error_message(exc, storage_path=storage_path)
         finally:
             active_lease = heartbeat.stop()
@@ -660,6 +662,7 @@ class WorkerEngine:
             finally:
                 db_read.close()
         except Exception as exc:
+            logger.exception(f"Sectioning stage failed for paper {paper_id} job {job_id}")
             sectioning_error = sanitize_error_message(exc, storage_path=storage_path)
         finally:
             active_lease = heartbeat.stop()
@@ -822,6 +825,7 @@ class WorkerEngine:
             finally:
                 db_read.close()
         except Exception as exc:
+            logger.exception(f"Chunking stage failed for paper {paper_id} job {job_id}")
             chunking_error = sanitize_error_message(exc, storage_path=storage_path)
         finally:
             active_lease = heartbeat.stop()
@@ -1137,6 +1141,7 @@ class WorkerEngine:
             logger.warning(f"Indexing job {job_id} encountered an independent publication conflict: {exc}")
             indexing_error = "Workspace index publication conflict; the active index was not changed."
         except Exception as exc:
+            logger.exception(f"Indexing stage failed for paper {paper_id} job {job_id}")
             indexing_error = sanitize_error_message(exc, storage_path=storage_path)
         finally:
             active_lease = heartbeat.stop()
