@@ -127,6 +127,13 @@ TABLE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 YEAR_PATTERN = re.compile(r"\b(19\d{2}|20\d{2})\b")
+# A venue footer such as "(NIPS 2017)" or "Proceedings of NAACL-HLT 2019" names the publication year
+VENUE_YEAR_PATTERN = re.compile(
+    r"\b(?:NIPS|NeurIPS|ICML|ICLR|ACL|NAACL(?:-HLT)?|EMNLP|COLING|CVPR|ICCV|ECCV|AAAI|IJCAI|KDD|SIGIR|WWW|"
+    r"Conference|Proceedings|Workshop|Symposium)\b[^()\n]{0,80}?\b((?:19|20)\d{2})\b"
+)
+# arXiv identifiers since 2007 start with the year and month of first submission: 1810.04805 is October 2018
+ARXIV_ID_PATTERN = re.compile(r"\barXiv:\s?(\d{2})(0[1-9]|1[0-2])\.\d{4,5}")
 
 
 def extract_pdf(pdf_path: Path | str) -> ExtractionResult:
@@ -386,38 +393,31 @@ def _extract_metadata_with_provenance(
         if parsed:
             authors = parsed
             sources["authors"] = ProvenanceInfo("pdf", file_property="author", evidence=raw_author.strip())
-    elif (
-        pages
-        and len(pages[0].blocks) > 1
-        # The second block can only hold the authors when the title is the first one
-        and sources.get("title", {}).get("block_id") in (None, pages[0].blocks[0].id)
-    ):
-        second_block = pages[0].blocks[1]
-        second_block_text = second_block.text.strip()
-        if (
-            0 < len(second_block_text) <= 120
-            and not _is_generic_author(second_block_text)
-            and not any(
-                kw in second_block_text.lower()
-                for kw in ["abstract", "introduction", "university", "department", "http", "doi", "vol.", "issue"]
-            )
-        ):
-            candidate_names = [a.strip() for a in re.split(r"[,;]|\band\b", second_block_text) if a.strip()]
-            valid_names = []
-            for name in candidate_names:
-                words = name.split()
-                if 1 <= len(words) <= 4 and all(w[0].isupper() for w in words if w.isalpha()):
-                    valid_names.append(name)
-            if valid_names and len(valid_names) == len(candidate_names):
-                authors = valid_names
-                sources["authors"] = ProvenanceInfo(
-                    "text", page_number=1, block_id=second_block.id, evidence=second_block_text
-                )
+    elif pages and title:
+        found = _authors_below_title(pages[0].blocks, title)
+        if found:
+            authors, first_block_id, evidence = found
+            sources["authors"] = ProvenanceInfo("text", page_number=1, block_id=first_block_id, evidence=evidence)
 
     # 3. Publication Year
     # Note (R6): PDF file creationDate/modDate is a file-system property, NOT publication year.
     # We only extract publication_year if explicit textual or bibliographic evidence exists.
-    if first_page_text:
+    venue = VENUE_YEAR_PATTERN.search(first_page_text or "")
+    arxiv = ARXIV_ID_PATTERN.search(first_page_text or "")
+    if venue:
+        publication_year = int(venue.group(1))
+        evidence = venue.group(0).split("(")[-1].strip()
+        # Keep the evidence short: the venue name and year, not the whole footer
+        short = re.search(r"\b[\w-]+\s+" + venue.group(1) + r"\b", evidence)
+        sources["publication_year"] = ProvenanceInfo(
+            "inferred", page_number=1, evidence=short.group(0) if short else venue.group(1)
+        )
+    elif arxiv and 2007 <= 2000 + int(arxiv.group(1)) <= 2100:
+        publication_year = 2000 + int(arxiv.group(1))
+        sources["publication_year"] = ProvenanceInfo(
+            "inferred", page_number=1, evidence=arxiv.group(0).replace(": ", ":")
+        )
+    elif first_page_text:
         match = YEAR_PATTERN.search(first_page_text[:2000])
         if match:
             year_val = int(match.group(1))
@@ -445,6 +445,71 @@ def _extract_metadata_with_provenance(
         keywords=keywords,
         sources=sources,
     )
+
+
+# Footnote marks after author names: equal contribution, corresponding author, affiliation numbers
+_AUTHOR_MARKS = re.compile(r"[\s∗*†‡§¶#⋆✝0-9,]+$")
+_AFFILIATION_WORDS = re.compile(
+    r"\b(?:universit(?:y|ät|é|à|ad)|institut(?:e|o)?|college|school|department|dept|faculty|laborator(?:y|ies)|labs?"
+    r"|research|brain|google|microsoft|facebook|meta|openai|deepmind|inc|corp(?:oration)?|ltd|gmbh|cent(?:er|re)"
+    r"|academy|hospital|foundation|group|technolog(?:y|ies)|language|ai)\b",
+    re.IGNORECASE,
+)
+_NAME_WORD = re.compile(r"^(?:[A-ZÀ-ÖØ-ÞŁŚŻŹĆŃ][\w'’-]*|[A-Z]\.(?:-?[A-Z]\.)*)$")
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"\W+", "", text).lower()
+
+
+def _author_names_in(line: str) -> list[str] | None:
+    """The names on one line, or None when the line is not a list of names."""
+    names = []
+    for part in re.split(r"[,;]|\band\b|&", line):
+        name = _AUTHOR_MARKS.sub("", part).strip()
+        if not name:
+            continue
+        words = name.split()
+        if not 2 <= len(words) <= 4 or not all(_NAME_WORD.match(w) for w in words):
+            return None
+        names.append(name)
+    return names or None
+
+
+def _authors_below_title(blocks: list["ExtractedBlock"], title: str) -> tuple[list[str], str, str] | None:
+    """Read author names from the lines after the title, skipping affiliations and emails.
+
+    A title can wrap over several blocks (BERT), and authors can each have their own block with an
+    affiliation and email below (Attention Is All You Need). Reading stops at the first line that is
+    none of these, such as "Abstract" or body text.
+    """
+    squashed_title = _squash(title)
+    title_end = None
+    for i, block in enumerate(blocks[:12]):
+        if _squash(block.text) and _squash(block.text) in squashed_title:
+            title_end = i
+        elif title_end is not None:
+            break
+    if title_end is None:
+        return None
+
+    authors: list[str] = []
+    first_block_id = None
+    evidence: list[str] = []
+    for block in blocks[title_end + 1 : title_end + 40]:
+        for raw_line in block.text.splitlines():
+            line = " ".join(raw_line.split())
+            if not line or _AUTHOR_MARKS.fullmatch(line):
+                continue
+            if "@" in line or "http" in line.lower() or _AFFILIATION_WORDS.search(line):
+                continue  # affiliation or contact details between the names
+            names = _author_names_in(line)
+            if names is None or _is_generic_author(line):
+                return (authors, first_block_id, "; ".join(evidence)) if authors else None
+            authors.extend(n for n in names if n not in authors)
+            first_block_id = first_block_id or block.id
+            evidence.append(line)
+    return (authors, first_block_id, "; ".join(evidence)) if authors else None
 
 
 def _is_generic_title(val: str) -> bool:

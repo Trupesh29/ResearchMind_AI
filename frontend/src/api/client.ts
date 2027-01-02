@@ -195,6 +195,24 @@ export const api = {
       signal: options.signal,
     });
   },
+  /** Every paper in a workspace, following each page, so pickers never drop papers silently. */
+  listAllPapers: async (
+    workspaceId: string,
+    options: { status?: string; signal?: AbortSignal } = {},
+  ): Promise<PaperItem[]> => {
+    let all: PaperItem[] = [];
+    let cursor: string | null = null;
+    do {
+      const res: PaperListResponse = await api.listPapers(workspaceId, {
+        ...options,
+        cursor,
+        limit: 100,
+      });
+      all = all.concat(res?.items ?? []);
+      cursor = res?.next_cursor ?? null;
+    } while (cursor);
+    return all;
+  },
   getPaper: (id: string) => request<PaperItem>(`/papers/${id}`),
   getPaperStatus: (id: string, signal?: AbortSignal) =>
     request<PaperStatusResponse>(`/papers/${id}/status`, { signal }),

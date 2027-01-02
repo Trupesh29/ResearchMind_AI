@@ -267,9 +267,24 @@ describe("ModelLabPage claims", () => {
       [27, 8, 224],
     ],
     per_class: {
-      background: { precision: 0.8782, recall: 0.8024, f1_score: 0.8386, support: 997 },
-      method: { precision: 0.8319, recall: 0.8182, f1_score: 0.825, support: 605 },
-      result: { precision: 0.631, recall: 0.8649, f1_score: 0.7296, support: 259 },
+      background: {
+        precision: 0.8782,
+        recall: 0.8024,
+        f1_score: 0.8386,
+        support: 997,
+      },
+      method: {
+        precision: 0.8319,
+        recall: 0.8182,
+        f1_score: 0.825,
+        support: 605,
+      },
+      result: {
+        precision: 0.631,
+        recall: 0.8649,
+        f1_score: 0.7296,
+        support: 259,
+      },
     },
   });
 
@@ -353,7 +368,7 @@ describe("DashboardPage", () => {
   it("does not present shipped features as future work", async () => {
     show();
     await waitFor(() =>
-      expect(document.body.textContent).toContain("Across 1 workspace"),
+      expect(document.body.textContent).toContain("In 1 of 1 workspace"),
     );
     expect(document.body.textContent).not.toMatch(/in Week 2/);
   });
@@ -434,9 +449,9 @@ describe("ResearchAssistantPage evidence and errors", () => {
     );
     await openThread("deleted-paper");
     fireEvent.click(await screen.findByText(/Removed Paper \(p\.3\)/));
-    expect(await screen.findByTestId("evidence-quote-banner")).toHaveTextContent(
-      "Quote from the removed paper.",
-    );
+    expect(
+      await screen.findByTestId("evidence-quote-banner"),
+    ).toHaveTextContent("Quote from the removed paper.");
     expect(document.querySelector("iframe")).toBeNull();
     expect(
       screen.getByText(/cited paper is no longer available/i),
@@ -467,7 +482,9 @@ describe("ResearchAssistantPage evidence and errors", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Paper list failed",
     );
-    expect(screen.queryByText(/No ready papers found/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/No ready papers found/i),
+    ).not.toBeInTheDocument();
   });
 
   it("says so when more papers are ready than the selector can offer", async () => {

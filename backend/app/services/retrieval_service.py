@@ -257,7 +257,7 @@ def retrieve_passages(
             sims = np.atleast_1d(sims)
 
             # Deterministic sorting: highest similarity descending, tie break by faiss_id ascending
-            candidate_pairs = list(zip(eligible_faiss_ids, [float(s) for s in sims]))
+            candidate_pairs = list(zip(eligible_faiss_ids, [float(s) for s in sims], strict=True))
             candidate_pairs.sort(key=lambda x: (-x[1], x[0]))
             dense_candidates = candidate_pairs[:30]
             faiss_load_and_reconstruct_ms = (time.perf_counter() - t_faiss0) * 1000.0

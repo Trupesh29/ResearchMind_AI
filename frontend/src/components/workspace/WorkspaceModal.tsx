@@ -29,7 +29,12 @@ export const WorkspaceModal: React.FC<WorkspaceModalProps> = ({
   const previouslyFocusedElement = useRef<HTMLElement | null>(null);
   // Read through a ref so that saving or a parent re-render never re-runs the opening effect,
   // which resets the form.
-  const latest = useRef({ initialName, initialDescription, isSubmitting, onClose });
+  const latest = useRef({
+    initialName,
+    initialDescription,
+    isSubmitting,
+    onClose,
+  });
   latest.current = { initialName, initialDescription, isSubmitting, onClose };
 
   useEffect(() => {

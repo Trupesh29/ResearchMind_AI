@@ -66,6 +66,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     (acc, w) => acc + (w.ready_count || 0),
     0,
   );
+  const failedPapers = workspaces.reduce(
+    (acc, w) => acc + (w.failed_count || 0),
+    0,
+  );
+  // Neither ready nor failed: still being read and indexed.
+  const processingPapers = Math.max(0, totalPapers - readyPapers - failedPapers);
+  const workspacesWithPapers = workspaces.filter(
+    (w) => (w.paper_count || 0) > 0,
+  ).length;
+  const isOnline = readyStatus === "online";
+  const offlineLabel = readyStatus === "loading" ? "Checking..." : "Unavailable";
 
   const showCount = (count: number) =>
     isLoadingWorkspaces ? "..." : loadError ? "—" : count;
@@ -154,7 +165,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           >
             {loadError
               ? "Count unavailable"
-              : `Across ${workspaces.length} workspace${workspaces.length === 1 ? "" : "s"}`}
+              : workspaces.length === 0
+                ? "No workspaces yet"
+                : `In ${workspacesWithPapers} of ${workspaces.length} workspace${workspaces.length === 1 ? "" : "s"}`}
           </div>
         </Card>
 
@@ -240,7 +253,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           </div>
         </Card>
 
-        <Card elevation={1}>
+        <Card elevation={1} role="group" aria-label="Still processing">
           <div
             style={{
               display: "flex",
@@ -256,7 +269,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 color: "var(--text-muted)",
               }}
             >
-              Extraction Jobs
+              Still processing
             </span>
             <Clock size={18} color="var(--orange-strong)" />
           </div>
@@ -265,10 +278,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             style={{
               fontSize: "32px",
               fontWeight: 800,
-              color: "var(--text-muted)",
+              color: "var(--text-primary)",
             }}
           >
-            —
+            {showCount(processingPapers)}
           </div>
           <div
             style={{
@@ -277,11 +290,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               marginTop: "4px",
             }}
           >
-            See each paper in the Quality Center
+            Being read and indexed now
           </div>
         </Card>
 
-        <Card elevation={1}>
+        <Card elevation={1} role="group" aria-label="Failed to process">
           <div
             style={{
               display: "flex",
@@ -297,7 +310,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 color: "var(--text-muted)",
               }}
             >
-              Quality Alerts
+              Failed to process
             </span>
             <AlertTriangle size={18} color="var(--gray-500)" />
           </div>
@@ -306,10 +319,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             style={{
               fontSize: "32px",
               fontWeight: 800,
-              color: "var(--text-muted)",
+              color: failedPapers > 0 ? "var(--red-strong)" : "var(--text-primary)",
             }}
           >
-            —
+            {showCount(failedPapers)}
           </div>
           <div
             style={{
@@ -318,7 +331,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               marginTop: "4px",
             }}
           >
-            See each paper in the Quality Center
+            Open the Quality Center to see why
           </div>
         </Card>
       </div>
@@ -534,7 +547,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               </div>
               <div>
                 <strong>Model:</strong>{" "}
-                {readyData?.checks.generator?.model || "gpt-4o-mini"}
+                {(readyData?.checks.generator?.provider ||
+                  configData?.generator_provider ||
+                  "mock") === "mock"
+                  ? "None (answers quote your papers)"
+                  : readyData?.checks.generator?.model || "Not reported"}
               </div>
               <div>
                 <strong>Status:</strong>{" "}
@@ -572,7 +589,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 privacy and schema-enforced workspace isolation.
               </div>
             </div>
-            <Badge variant="success">Foundation Ready</Badge>
+            <Badge variant={isOnline ? "success" : "neutral"}>
+              {isOnline ? "Foundation Ready" : offlineLabel}
+            </Badge>
           </div>
 
           <div
@@ -596,7 +615,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 PDF viewer, and Quality Center are currently active.
               </div>
             </div>
-            <Badge variant="success">Active</Badge>
+            <Badge variant={isOnline ? "success" : "neutral"}>
+              {isOnline ? "Active" : offlineLabel}
+            </Badge>
           </div>
         </div>
       </Card>

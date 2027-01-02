@@ -51,6 +51,7 @@ class WorkspaceResponse(BaseModel):
     created_at: str
     paper_count: int = 0
     ready_count: int = 0
+    failed_count: int = 0
 
     model_config = {"from_attributes": True}
 

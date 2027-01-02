@@ -145,7 +145,8 @@ def get_ready(
         "ml_environment": _check_ml_dependencies(),
         "generator": {
             "provider": settings.GENERATOR_PROVIDER,
-            "model": settings.GENERATOR_MODEL,
+            # The offline mode quotes the papers and calls no model, so it names none.
+            "model": None if settings.GENERATOR_PROVIDER == "mock" else settings.GENERATOR_MODEL,
             "configured": False,
             "connectivity": "unconfigured",
             "message": "",
@@ -262,9 +263,9 @@ def get_ready(
     # 3. Generator Provider Configuration Check (truthful, unverified connectivity)
     if settings.GENERATOR_PROVIDER == "mock":
         checks["generator"]["configured"] = True
-        checks["generator"]["connectivity"] = "unverified"
-        checks["generator"]["status"] = "mock_configured_unverified"
-        checks["generator"]["message"] = "Mock generator provider configured; live connectivity unverified"
+        checks["generator"]["connectivity"] = "offline"
+        checks["generator"]["status"] = "mock_offline"
+        checks["generator"]["message"] = "Offline: answers quote your papers; no AI model is called"
     elif bool(settings.GENERATOR_API_KEY.strip()):
         checks["generator"]["configured"] = True
         checks["generator"]["connectivity"] = "unverified"

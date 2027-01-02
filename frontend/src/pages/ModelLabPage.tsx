@@ -453,9 +453,7 @@ export const ModelLabPage: React.FC<ModelLabPageProps> = ({ onNavigate }) => {
                   ? `Macro-F1 ${trialMetrics.macro_f1.toFixed(4)}`
                   : "No result"}
               </div>
-              <div
-                style={{ fontSize: "11px", color: "var(--text-secondary)" }}
-              >
+              <div style={{ fontSize: "11px", color: "var(--text-secondary)" }}>
                 {trialMetrics &&
                   `Validation split, ${trial?.hyperparameters?.train_samples ?? "limited"} training samples. ${
                     trialMajority === null

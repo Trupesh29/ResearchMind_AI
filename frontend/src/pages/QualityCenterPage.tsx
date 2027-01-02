@@ -20,10 +20,12 @@ import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { PdfViewerModal } from "../components/library/PdfViewerModal";
+import {
+  getSelectedWorkspaceId,
+  setSelectedWorkspaceId as storeSelectedWorkspace,
+} from "../lib/selectedWorkspace";
 
 const PAPER_SELECTION_KEY = "researchmind_quality_paper:";
-
-const STORAGE_KEY_SELECTED_WS = "researchmind_selected_workspace_id";
 
 const PIPELINE_STAGES = [
   {
@@ -195,7 +197,7 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
 
     // Set new workspace
     setSelectedWorkspaceId(newWs);
-    localStorage.setItem(STORAGE_KEY_SELECTED_WS, newWs);
+    storeSelectedWorkspace(newWs);
   }, []);
 
   // 1. Initial Workspace Load (repeated by Retry after a failure)
@@ -209,12 +211,12 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
         if (!isMounted) return;
         setWorkspaces(items);
         if (items.length > 0) {
-          const stored = localStorage.getItem(STORAGE_KEY_SELECTED_WS);
+          const stored = getSelectedWorkspaceId();
           const matched = items.find((w) => w.id === stored);
           const initialWsId = matched ? matched.id : items[0].id;
           setSelectedWorkspaceId(initialWsId);
           selectedWorkspaceIdRef.current = initialWsId;
-          localStorage.setItem(STORAGE_KEY_SELECTED_WS, initialWsId);
+          storeSelectedWorkspace(initialWsId);
         }
       })
       .catch((err: any) => {
@@ -248,8 +250,7 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
     setPaperNotFound(null);
 
     try {
-      const res = await api.listPapers(wsId, {
-        limit: 100,
+      const items = await api.listAllPapers(wsId, {
         signal: abortCtrl.signal,
       });
 
@@ -261,7 +262,7 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
         return;
       }
 
-      setPapers(res.items);
+      setPapers(items);
 
       // Check URL search params for deep-linked paper
       const params = new URLSearchParams(window.location.search);
@@ -270,7 +271,7 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
         explicitUrlPaper ?? sessionStorage.getItem(PAPER_SELECTION_KEY + wsId);
 
       if (urlPaperId) {
-        const found = res.items.find((p) => p.id === urlPaperId);
+        const found = items.find((p) => p.id === urlPaperId);
         if (found) {
           setSelectedPaperId(found.id);
           setPaperNotFound(null);
@@ -1300,7 +1301,10 @@ export const QualityCenterPage: React.FC<QualityCenterPageProps> = ({
                     <span
                       style={{ color: "var(--text-muted)", display: "block" }}
                     >
-                      Active Stage:
+                      {statusData?.status === "ready" ||
+                      statusData?.status === "failed"
+                        ? "Last Stage:"
+                        : "Active Stage:"}
                     </span>
                     <strong>{statusData?.stage || "None"}</strong>
                   </div>

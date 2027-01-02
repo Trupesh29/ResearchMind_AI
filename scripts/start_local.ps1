@@ -17,6 +17,7 @@ $ProjectRoot = (Resolve-Path "$PSScriptRoot\..").Path
 
 $prevOpenBlas = [Environment]::GetEnvironmentVariable("OPENBLAS_NUM_THREADS", "Process")
 $prevOmp = [Environment]::GetEnvironmentVariable("OMP_NUM_THREADS", "Process")
+$prevHost = [Environment]::GetEnvironmentVariable("HOST", "Process")
 $prevAssetMode = [Environment]::GetEnvironmentVariable("MODEL_ASSET_MODE", "Process")
 $prevHfOffline = [Environment]::GetEnvironmentVariable("HF_HUB_OFFLINE", "Process")
 $prevTrOffline = [Environment]::GetEnvironmentVariable("TRANSFORMERS_OFFLINE", "Process")
@@ -226,6 +227,8 @@ try {
         $LogDir = (Resolve-Path $LogDir).Path
         $env:PYTHONIOENCODING = "utf-8"
         Write-Host "Server and worker logs: $LogDir" -ForegroundColor DarkCyan
+        # The backend refuses to run without a login on a network address, and reads that address from HOST.
+        $env:HOST = $HostAddress
         $workerProc = Start-LoggedPython "worker" @("-m", "worker.main")
         Start-Sleep -Milliseconds 800
         if ($workerProc.HasExited) { throw "Processing worker failed to start. See the logs in $LogDir." }
@@ -355,6 +358,7 @@ try {
     }
     [Environment]::SetEnvironmentVariable("OPENBLAS_NUM_THREADS", $prevOpenBlas, "Process")
     [Environment]::SetEnvironmentVariable("OMP_NUM_THREADS", $prevOmp, "Process")
+    [Environment]::SetEnvironmentVariable("HOST", $prevHost, "Process")
     [Environment]::SetEnvironmentVariable("MODEL_ASSET_MODE", $prevAssetMode, "Process")
     [Environment]::SetEnvironmentVariable("HF_HUB_OFFLINE", $prevHfOffline, "Process")
     [Environment]::SetEnvironmentVariable("TRANSFORMERS_OFFLINE", $prevTrOffline, "Process")

@@ -1086,7 +1086,7 @@ def test_nli_post_load_inference_failure_and_long_input_truncation(monkeypatch):
     nli_verifier.reset_nli_cache()
 
 
-def test_hosted_generator_openai_anthropic_errors_and_verification(monkeypatch):
+def test_hosted_generator_openai_anthropic_errors_and_verification(monkeypatch, tmp_path):
     """Hosted OpenAI/Anthropic provider integration retries, maps 502 on missing key, and runs NLI verification."""
     import httpx
     import pytest
@@ -1160,7 +1160,7 @@ def test_hosted_generator_openai_anthropic_errors_and_verification(monkeypatch):
         query="How much memory does sparse attention save?",
         passages=[passage],
         mode="concise",
-        settings=Settings(GENERATOR_PROVIDER="openai", GENERATOR_API_KEY="sk-test-only", GENERATOR_MAX_RETRIES=1),
+        settings=Settings(GENERATOR_PROVIDER="openai", GENERATOR_API_KEY="sk-test-only", GENERATOR_MAX_RETRIES=1, DATA_DIR=tmp_path),
     )
     assert attempts["count"] == 2
     assert abstained is False
@@ -1189,7 +1189,7 @@ def test_hosted_generator_openai_anthropic_errors_and_verification(monkeypatch):
         query="How much memory does sparse attention save?",
         passages=[passage],
         mode="concise",
-        settings=Settings(GENERATOR_PROVIDER="anthropic", GENERATOR_API_KEY="ant-test-only"),
+        settings=Settings(GENERATOR_PROVIDER="anthropic", GENERATOR_API_KEY="ant-test-only", DATA_DIR=tmp_path),
     )
     assert abstained_a is False
     assert len(cits_a) == 1
@@ -1246,7 +1246,7 @@ def test_nli_respects_app_specific_settings_thresholds_and_cache_key(monkeypatch
     assert mode_perm == "nli+numeric"
 
 
-def test_hosted_generator_rejects_malformed_json_payload(monkeypatch):
+def test_hosted_generator_rejects_malformed_json_payload(monkeypatch, tmp_path):
     """Malformed hosted JSON structures map cleanly to HTTP 502 LLM_UNAVAILABLE."""
     import httpx
     import pytest
@@ -1288,7 +1288,7 @@ def test_hosted_generator_rejects_malformed_json_payload(monkeypatch):
             query="How much memory does sparse attention save?",
             passages=[passage],
             mode="concise",
-            settings=Settings(GENERATOR_PROVIDER="openai", GENERATOR_API_KEY="sk-test-only"),
+            settings=Settings(GENERATOR_PROVIDER="openai", GENERATOR_API_KEY="sk-test-only", DATA_DIR=tmp_path),
         )
     assert exc_info.value.status_code == 502
 
@@ -1385,7 +1385,7 @@ def test_nli_concurrent_configurations_never_mix_tokenizer_model_or_label_map(mo
     assert results["B"] is not None and results["B"][0]["entailment"] > 0.99
 
 
-def test_hosted_generator_preserves_publication_references_with_sentinel_citations(monkeypatch):
+def test_hosted_generator_preserves_publication_references_with_sentinel_citations(monkeypatch, tmp_path):
     """Hosted answers using sentinel markers preserve inline publication references like [12]."""
     import httpx
     from backend.app.core.config import Settings
@@ -1432,7 +1432,7 @@ def test_hosted_generator_preserves_publication_references_with_sentinel_citatio
         query="What does BERT use?",
         passages=[passage],
         mode="concise",
-        settings=Settings(GENERATOR_PROVIDER="openai", GENERATOR_API_KEY="sk-test-only"),
+        settings=Settings(GENERATOR_PROVIDER="openai", GENERATOR_API_KEY="sk-test-only", DATA_DIR=tmp_path),
     )
     assert abstained is False
     assert "BERT [12] uses self-attention mechanisms [1]." in ans
@@ -1620,7 +1620,7 @@ def test_reused_marker_different_pages_and_cross_boundary_and_abstention():
     assert "(Page 2," in abs_ans
 
 
-def test_citation_renumbering_and_generator_ids_avoid_plain_pub_ref_collision(monkeypatch):
+def test_citation_renumbering_and_generator_ids_avoid_plain_pub_ref_collision(monkeypatch, tmp_path):
     """Plain publication references like [2] never collide with renumbered or generator-assigned citations."""
     from backend.app.core.config import Settings
 
@@ -1681,6 +1681,7 @@ def test_citation_renumbering_and_generator_ids_avoid_plain_pub_ref_collision(mo
         GENERATOR_PROVIDER="openai",
         GENERATOR_API_KEY="sk-test",
         NLI_VERIFIER_ENABLED=False,
+        DATA_DIR=tmp_path,
         _env_file=None,
     )
     ans, is_abs, hosted_cits, _ = AssistantService.generate_grounded_answer_with_metadata(
@@ -1790,3 +1791,35 @@ def test_singular_and_plural_query_terms_do_not_cause_false_abstention(query, te
     assert is_abs is False
     assert text.split(".")[0] in ans
     assert cits[0].page_number == 2
+
+
+def test_extractive_mode_skips_publication_metadata_sentence():
+    """Offline extractive answers must skip publication boilerplate when body sentences match."""
+    from backend.app.core.config import Settings
+
+    passage = RetrievalPassage(
+        chunk_id="ch-oa-meta",
+        paper_id="paper-oa",
+        paper_title="The current state of open access",
+        page_number=1,
+        section_title="unknown",
+        text=(
+            "The current state of open access Shigeki SUGITA (Kyoto University Library) "
+            "(This article was published in the journal of Information Science and Technology Association, "
+            "Vol. 75, No. 9 (2025) (Special Issue: The Future of Open Access Mandate). "
+            "Yet this is not the true origin of the open access movement. "
+            "Its foundations lay in the author's own desire to disseminate scientific knowledge to the world."
+        ),
+        score=0.95,
+    )
+    ans, is_abs, cits, _ = AssistantService.generate_grounded_answer_with_metadata(
+        "What were the foundations and origin of the open access movement?",
+        [passage],
+        mode="concise",
+        settings=Settings(NLI_VERIFIER_ENABLED=False, _env_file=None),
+    )
+    assert is_abs is False
+    assert "Vol. 75" not in ans
+    assert "SUGITA" not in ans
+    assert "origin of the open access movement" in ans
+    assert cits[0].page_number == 1

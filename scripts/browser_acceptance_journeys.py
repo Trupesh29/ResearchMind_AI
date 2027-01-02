@@ -943,8 +943,15 @@ def run_week6_user_journeys_and_recoveries(
             navigated_from_different_state=(cp_post_page != cp_pre_page_3),
         )
 
-        # Return to primary workspace for abstention and responsive checks
-        cp_ws_sel.select_option(created_workspace_ids[0])
+        # Return to primary workspace for abstention and responsive checks. The switch reopens the saved
+        # conversation in the background, so wait for its messages before counting them.
+        with page.expect_response(
+            lambda r: re.search(r"/api/research/conversations/[^/?]+$", r.url) is not None
+            and r.request.method == "GET",
+            timeout=15000,
+        ):
+            cp_ws_sel.select_option(created_workspace_ids[0])
+        assistant_messages.first.wait_for(state="visible", timeout=10000)
         page.locator("label").filter(has=page.locator("input[type='checkbox']")).first.wait_for(
             state="visible", timeout=10000
         )
@@ -971,9 +978,10 @@ def run_week6_user_journeys_and_recoveries(
             f"Expected is_abstention=True for unanswerable query, got {abs_json.get('is_abstention')!r}"
         )
         assistant_messages.nth(grounded_assistant_count).wait_for(state="visible", timeout=10000)
-        time.sleep(0.5)
+        page.wait_for_load_state("networkidle")
         assert assistant_messages.count() == grounded_assistant_count + 1, (
-            "Abstention follow-up did not produce exactly one assistant message"
+            f"Abstention follow-up expected {grounded_assistant_count + 1} assistant messages, "
+            f"got {assistant_messages.count()}"
         )
 
         last_assistant_msg = assistant_messages.last

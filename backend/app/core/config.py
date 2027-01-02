@@ -50,8 +50,9 @@ class Settings(BaseSettings):
     GENERATOR_BASE_URL: str = Field(default="")
     GENERATOR_TIMEOUT_SECONDS: int = Field(default=30, ge=1)
     GENERATOR_MAX_RETRIES: int = Field(default=2, ge=0, le=5)
-    # Advisory setting only; runtime spend metering/cap enforcement is not implemented.
+    # Enforced via persistent spend ledger (DATA_DIR/generator_spend.json) for hosted providers; 0 disables cap.
     GENERATOR_BUDGET_USD: float = Field(default=5.00, ge=0.0)
+    RATE_LIMIT_ENABLED: bool = Field(default=True)
 
     # Semantic Claim Verification (NLI Cross-Encoder)
     NLI_VERIFIER_ENABLED: bool = Field(default=True)

@@ -905,7 +905,8 @@ def test_summary_filters_front_matter_metadata_and_abbreviations(db_session: Ses
                 "The current state of open access\n\n"
                 "Shigeki SUGITA (Kyoto University Library)\n\n"
                 "(This article was published in the journal of Information Science and Technology Association, "
-                "Vol. 75, No. 9 (2025) (Special feature: Open Science).)\n\n"
+                "Vol. 75, No. 9 (2025) (Special feature: Open Science). Originally written in Japanese and "
+                "has been translated into English by ChatGPT.)\n\n"
                 "From the standpoint of a university librarian who has been involved in institutional repositories, "
                 "I would like to offer a personal reflection on scholarly communication."
             ),
@@ -919,12 +920,68 @@ def test_summary_filters_front_matter_metadata_and_abbreviations(db_session: Ses
 
     resp = generate_paper_summary(db_session, paper.id, "simple", user_id)
     assert "Vol." not in resp.overview
+    assert "ChatGPT" not in resp.overview
     assert "SUGITA" not in resp.overview
     assert "university librarian" in resp.overview
     assert len(resp.points) == 1
     assert "Vol." not in resp.points[0].content
     assert "Unknown" not in resp.points[0].heading
     assert "General Body" in resp.points[0].heading
+
+
+def test_extract_experiments_skips_equation_definitions(db_session: Session):
+    """Equation blocks like 'F1 = 1\\n|Q| |Q| X i=1' must not be extracted as F1: 1."""
+    from backend.app.db.models import Chunk, Paper
+    from backend.app.services.intelligence_service import extract_experiments
+
+    user_id = _get_user_id(db_session)
+    ws = Workspace(id=str(uuid.uuid4()), user_id=user_id, name="EqSkipWS")
+    paper = Paper(
+        id=str(uuid.uuid4()),
+        workspace_id=ws.id,
+        title="KBQA Formula Test",
+        original_filename="kbqa.pdf",
+        storage_path="kbqa.pdf",
+        size_bytes=1024,
+        sha256=uuid.uuid4().hex,
+        page_count=10,
+        status="ready",
+        current_run_id="r1",
+        published_run_id="r1",
+    )
+    db_session.add_all([ws, paper])
+    db_session.add_all(
+        [
+            Chunk(
+                id="ch-eq-1",
+                paper_id=paper.id,
+                run_id="r1",
+                chunk_index=0,
+                text="F1 =\n1\n|Q|\n|Q| X i=1 2PiRi / (Pi + Ri) (4) where |Q| denotes the number of NLQs.",
+                token_count=24,
+                page_start=9,
+                page_end=9,
+                section="results",
+            ),
+            Chunk(
+                id="ch-eq-2",
+                paper_id=paper.id,
+                run_id="r1",
+                chunk_index=1,
+                text="In the final round, our framework achieves an F1 score of 0.92676 on the test set.",
+                token_count=18,
+                page_start=10,
+                page_end=10,
+                section="results",
+            ),
+        ]
+    )
+    db_session.commit()
+
+    resp = extract_experiments(db_session, paper.id, user_id)
+    values = [m.value for exp in resp.experiments for m in exp.metrics]
+    assert values == ["0.92676"]
+    assert resp.experiments[0].provenance.page_number == 10
 
 
 def _add_single_chunk_paper(db_session: Session, *, title: str, text: str, section: str = "abstract"):
@@ -960,6 +1017,28 @@ def _add_single_chunk_paper(db_session: Session, *, title: str, text: str, secti
     )
     db_session.commit()
     return paper
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Our model reaches an accuracy of 91.2 \u00b1 0.3 on the test set.", ["91.2"]),
+        ("We obtain accuracy: 91.2% \u00b1 0.3% over five seeds.", ["91.2"]),
+        ("BLEU = 28.4 \u00b1 0.1 on newstest2014.", ["28.4"]),
+        ("The F1 score of 0.91/0.89 is reported for dev and test.", ["0.91"]),
+        ("F1 = 0.85 | 0.80 for both splits.", ["0.85"]),
+        ("Latency = 12 ms / query on one GPU.", ["12"]),
+        ("F1 = 1 / |Q| summed over all queries.", []),
+        ("F1 = 2 * P * R / (P + R) is the harmonic mean.", []),
+        ("F1 = 2 \u00b7 Precision \u00b7 Recall", []),
+    ],
+)
+def test_experiment_values_keep_error_margins_but_not_formulas(db_session: Session, text: str, expected: list[str]):
+    from backend.app.services.intelligence_service import extract_experiments
+
+    paper = _add_single_chunk_paper(db_session, title="Margins", text=text, section="results")
+    found = extract_experiments(db_session, paper.id, _get_user_id(db_session)).experiments
+    assert [metric.value for experiment in found for metric in experiment.metrics] == expected
 
 
 @pytest.mark.parametrize(

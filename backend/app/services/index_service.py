@@ -464,13 +464,9 @@ def cleanup_stale_staging_directories(
     now = time.time()
     for item in ws_dir.iterdir():
         # Validate path traversal: must be strictly inside ws_dir
-        try:
-            resolved_item = item.resolve()
-            if not resolved_item.is_relative_to(ws_dir):
-                raise ValueError(f"Attempted directory traversal in staging cleanup: {item}")
-        except AttributeError:
-            if not str(item.resolve()).startswith(str(ws_dir)):
-                raise ValueError(f"Attempted directory traversal in staging cleanup: {item}")
+        resolved_item = item.resolve()
+        if not resolved_item.is_relative_to(ws_dir):
+            raise ValueError(f"Attempted directory traversal in staging cleanup: {item}")
 
         if item.is_dir() and item.name.endswith(".tmp"):
             # Never clean up active publication lock directory
@@ -1452,7 +1448,7 @@ def search_dense(
 
     # 4. Map and filter by liveness, membership, and selected papers
     results: list[dict[str, Any]] = []
-    for rank, (faiss_id, score) in enumerate(zip(indices[0], distances[0])):
+    for rank, (faiss_id, score) in enumerate(zip(indices[0], distances[0], strict=True)):
         if faiss_id < 0:
             continue
 

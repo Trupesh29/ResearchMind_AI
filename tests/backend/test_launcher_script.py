@@ -205,6 +205,38 @@ def test_start_local_script_dual_process_startup_and_forced_tree_teardown(tmp_pa
 
 
 @_powershell_only
+@pytest.mark.skipif(TASKKILL is None, reason="taskkill is unavailable")
+@pytest.mark.parametrize(
+    ("script", "port_arg", "extra"),
+    [("start_backend.ps1", "-Port", []), ("start_local.ps1", "-BackendPort", ["-BackendOnly"])],
+)
+def test_launchers_tell_the_startup_check_which_address_they_use(tmp_path, script, port_arg, extra):
+    """-HostAddress must reach the no-login check. 127.0.0.2 is refused by it, yet stays off the network."""
+    import os
+    import time
+
+    env = {**os.environ, "DATABASE_URL": f"sqlite:///{(tmp_path / 'host.db').as_posix()}", "DATA_DIR": str(tmp_path / "data")}
+    env.pop("HOST", None)
+    script_path = Path(__file__).resolve().parents[2] / "scripts" / script
+    if script == "start_local.ps1":
+        extra = [*extra, "-LogDir", str(tmp_path / "logs")]
+    command = [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script_path)]
+    command += ["-HostAddress", "127.0.0.2", port_arg, str(_find_free_port()), *extra]
+    with (tmp_path / "console.log").open("w") as console:
+        proc = subprocess.Popen(command, env=env, stdout=console, stderr=subprocess.STDOUT)
+        try:
+            output, deadline = "", time.time() + 60
+            while time.time() < deadline and "Refusing to start" not in output and "startup complete" not in output:
+                time.sleep(0.5)
+                output = "".join(p.read_text(encoding="utf-8", errors="replace") for p in tmp_path.rglob("*.log"))
+        finally:
+            subprocess.run([TASKKILL, "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+            proc.wait(timeout=10)
+    assert "Refusing to start" in output, output[-1500:]
+    assert "startup complete" not in output
+
+
+@_powershell_only
 def test_start_local_rejects_identical_ports_before_migration(tmp_path):
     """Equal backend/frontend ports must be rejected before migration touches the database."""
     script_path = Path(__file__).resolve().parents[2] / "scripts" / "start_local.ps1"

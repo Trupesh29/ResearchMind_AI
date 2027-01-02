@@ -32,6 +32,7 @@ import {
   VerificationMode,
 } from "../api/types";
 import { PdfViewerModal } from "../components/library/PdfViewerModal";
+import { setSelectedWorkspaceId as storeSelectedWorkspace } from "../lib/selectedWorkspace";
 
 interface ResearchAssistantPageProps {
   onNavigate: (path: string) => void;
@@ -410,6 +411,8 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
             wsList[0].id;
           const found = wsList.find((w) => w.id === initialWsId) || wsList[0];
           setSelectedWorkspaceId(found.id);
+          // The top bar names the same workspace this page opened on.
+          if (found.id !== initialWsId) storeSelectedWorkspace(found.id);
         }
       })
       .catch((err) => {
@@ -540,7 +543,9 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
       .catch((err) => {
         console.error("Failed to load conversation messages", err);
         if (isMounted)
-          setAssistantError("The messages of this conversation could not be loaded.");
+          setAssistantError(
+            "The messages of this conversation could not be loaded.",
+          );
       });
     return () => {
       isMounted = false;
@@ -574,11 +579,7 @@ export const ResearchAssistantPage: React.FC<ResearchAssistantPageProps> = ({
     setSelectedPaperIds([]);
     setConversations([]);
     setSelectedWorkspaceId(workspaceId);
-    try {
-      localStorage.setItem("researchmind_selected_workspace_id", workspaceId);
-    } catch {
-      // Ignore storage errors
-    }
+    storeSelectedWorkspace(workspaceId);
   };
 
   // Assistant QA Submission

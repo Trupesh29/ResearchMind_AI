@@ -25,12 +25,12 @@ def decode_cursor(cursor_str: str) -> tuple[str, str]:
         decoded = base64.urlsafe_b64decode(cursor_str.encode("utf-8")).decode("utf-8")
         created_at, item_id = decoded.split("|", 1)
         return created_at, item_id
-    except Exception:
+    except Exception as exc:
         raise AppException(
             code=ErrorCode.INVALID_REQUEST,
             message="Invalid pagination cursor format.",
             status_code=400,
-        )
+        ) from exc
 
 
 def get_workspace_or_404(db: Session, user_id: str, workspace_id: str) -> Workspace:
@@ -66,14 +66,14 @@ def create_workspace(db: Session, user_id: str, data: WorkspaceCreate) -> Worksp
         db.commit()
         db.refresh(workspace)
         return workspace
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
         raise AppException(
             code=ErrorCode.NAME_CONFLICT,
             message=f"A workspace named '{data.name}' already exists.",
             status_code=409,
             details={"name": data.name},
-        )
+        ) from exc
 
 
 def list_workspaces(
@@ -92,6 +92,7 @@ def list_workspaces(
             Workspace,
             func.count(Paper.id).label("paper_count"),
             func.count(case((Paper.status == "ready", Paper.id))).label("ready_count"),
+            func.count(case((Paper.status == "failed", Paper.id))).label("failed_count"),
         )
         .outerjoin(Paper, Paper.workspace_id == Workspace.id)
         .filter(Workspace.user_id == user_id)
@@ -112,7 +113,7 @@ def list_workspaces(
     has_next = len(rows) > limit
     selected_rows = rows[:limit]
 
-    for ws, paper_count, ready_count in selected_rows:
+    for ws, paper_count, ready_count, failed_count in selected_rows:
         items.append(
             {
                 "id": ws.id,
@@ -121,6 +122,7 @@ def list_workspaces(
                 "created_at": ws.created_at,
                 "paper_count": paper_count,
                 "ready_count": ready_count,
+                "failed_count": failed_count,
             }
         )
 
@@ -139,6 +141,7 @@ def get_workspace_detail(db: Session, user_id: str, workspace_id: str) -> dict[s
         db.query(
             func.count(Paper.id).label("paper_count"),
             func.count(case((Paper.status == "ready", Paper.id))).label("ready_count"),
+            func.count(case((Paper.status == "failed", Paper.id))).label("failed_count"),
         )
         .filter(Paper.workspace_id == ws.id)
         .one()
@@ -156,6 +159,7 @@ def get_workspace_detail(db: Session, user_id: str, workspace_id: str) -> dict[s
         "created_at": ws.created_at,
         "paper_count": counts.paper_count,
         "ready_count": counts.ready_count,
+        "failed_count": counts.failed_count,
         "active_index": (
             {"model_name": active_index.model_name, "version": active_index.version} if active_index else None
         ),
@@ -195,14 +199,14 @@ def update_workspace(
     try:
         db.commit()
         db.refresh(ws)
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
         raise AppException(
             code=ErrorCode.NAME_CONFLICT,
             message=f"A workspace named '{data.name}' already exists.",
             status_code=409,
             details={"name": data.name},
-        )
+        ) from exc
 
     return get_workspace_detail(db, user_id, ws.id)
 
@@ -275,7 +279,7 @@ def delete_workspace(
                     message="Failed to delete one or more backing files during workspace deletion. Workspace and papers preserved for retry.",
                     status_code=500,
                     details={"workspace_id": ws.id, "failed_paper_ids": [p.id]},
-                )
+                ) from exc
         else:
             # File is not at storage_path; check if already in quarantine (e.g. prior rollback restoration failure)
             adopted = quarantine_service.find_adoptable_quarantine(
@@ -311,14 +315,14 @@ def delete_workspace(
                 message="Database error during workspace deletion. Workspace and backing files preserved for retry.",
                 status_code=500,
                 details={"workspace_id": ws.id},
-            )
+            ) from exc
         else:
             raise AppException(
                 code=ErrorCode.DATABASE_ERROR,
                 message="Database error during workspace deletion and failed to restore one or more backing files. Files quarantined for recovery.",
                 status_code=500,
                 details={"workspace_id": ws.id, "status": "quarantined_for_recovery"},
-            )
+            ) from exc
 
     quarantine_service.remove_derived_files(
         data_dir, paper_ids=paper_ids, workspace_id=workspace_id, report_ids=report_ids

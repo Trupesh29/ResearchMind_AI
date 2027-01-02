@@ -2,7 +2,6 @@ import json
 import logging
 import re
 import uuid
-from itertools import islice
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -261,25 +260,12 @@ def _split_summary_sentences(text: str) -> list[str]:
     return merged
 
 
+from backend.app.services.text_filters import is_metadata_or_fragment
+
+
 def _is_metadata_or_fragment(sentence: str, resolved_title: str) -> bool:
     """Return True for front-matter metadata, publication notes, or incomplete fragments."""
-    s = sentence.strip()
-    if len(s) < 35 or len(s.split()) < 6:
-        return True
-    if s[0].islower():
-        return True
-    lowered = s.lower()
-    if re.search(
-        r"(?:\((?:this article was published in|published in|preprint)\b|\barxiv:\d{4}\.\d+|\bdoi:\s*10\.|all rights reserved|©)",
-        lowered,
-    ):
-        return True
-    if re.search(r"\bvol\.\s*\d+.*\bno\.\s*\d+", lowered):
-        return True
-    if resolved_title and len(resolved_title) >= 8 and lowered.startswith(resolved_title.lower()):
-        # Authors or a subtitle follow a title in front matter; running prose continues in lowercase.
-        return not s[len(resolved_title) :].lstrip()[:1].islower()
-    return False
+    return is_metadata_or_fragment(sentence, resolved_title)
 
 
 def _select_summary_sentences(text: str, resolved_title: str) -> list[str]:
@@ -610,7 +596,10 @@ def compare_papers(
         "make", "makes", "made", "take", "takes", "taken", "give", "gives", "given", "find", "finds",
         "found", "need", "needs", "needed", "provide", "provides", "provided", "include", "includes",
         "including", "following", "code", "github", "https", "http", "available", "appendix", "work",
-        "task", "tasks", "time", "training", "train", "test", "example", "examples", "number", "numbers",
+        "task", "tasks", "time", "times", "example", "examples", "number", "numbers",
+        "text", "conclusion", "conclusions", "achieving", "achieve", "achieved", "firstly", "secondly",
+        "thirdly", "finally", "generates", "generate", "generated", "generating",
+        "type", "types", "case", "cases", "part", "parts", "step", "steps", "form", "forms",
     }
 
     def _extract_topical_terms(text: str, excluded: set[str]) -> set[str]:
@@ -915,44 +904,88 @@ def extract_experiments(db: Session, paper_id: str, user_id: str) -> ExperimentE
     chunks = list(db.scalars(chunk_stmt).all())
     page_keys = _load_page_keys(db, paper.id, run_id)
 
-    # Look for experimental/results chunks
-    exp_chunks = [
+    # Look for experimental/results chunks. The abstract comes first: it states the headline results.
+    exp_chunks = [c for c in chunks if "abstract" in c.section.lower()] + [
         c
         for c in chunks
         if any(k in c.section.lower() for k in ["experiment", "result", "eval", "benchmark", "setup", "method"])
     ]
+    # Passages overlap, so one sentence can appear in two of them: report each value once per page
+    seen_results: set[tuple[str, str, int]] = set()
 
     records: list[ExperimentRecord] = []
 
-    # Regex patterns for genuine quantitative metrics
+    # Regex patterns for genuine quantitative metrics (avoid equation numerators like 'F1 = 1 / |Q|')
     metric_pat = re.compile(
-        r"\b(accuracy|precision|recall|f1(?:-score)?|bleu|rouge|loss|perplexity|error rate|auc|roc-auc|map|mrr|latency|throughput|ndcg)(?:\s+(?:score|rate))?(?:[:=\s]+|(?:(?:\s+(?:is|was|of|reached|attained|yields|yielded|measures|measured))\s+))((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\s*(samples/s|%|ms|s|points)?(?![\w,]|\.\d)",
+        r"\b(accuracy|precision|recall|f1(?:-score)?|bleu|rouge|glue|loss|perplexity|error rate|auc|roc-auc|map|mrr|latency|throughput|ndcg)(?:\s+(?:score|rate))?(?:[:=\s]+|(?:(?:\s+(?:is|was|of|to|reached|attained|yields|yielded|measures|measured))\s+))((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\s*(samples/s|%|ms|s|points)?(?!\w|,\d|\.\d)",
         re.IGNORECASE,
     )
+
+    # The value first, as in "achieves 28.4 BLEU"
+    value_first_pat = re.compile(
+        # A sign or range dash before the number makes it a change ("+1.5 F1", "0.1-0.4 F1")
+        r"(?<![\w.+\-–−])((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)\s*(%)?\s+(bleu|f1|accuracy|rouge(?:-[12l])?)\b",
+        re.IGNORECASE,
+    )
+    # "improves by over 2 BLEU" states a gain, and "WSJ 23 F1" or "Section 23 F1" is a label, not a result
+    gain_before = re.compile(
+        r"(?:\bby\s+(?:over\s+|more\s+than\s+|about\s+|around\s+|up\s+to\s+|nearly\s+|almost\s+)?"
+        r"|\b(?:[A-Z]{2,}|Section|Table|Figure)\s+)$"
+    )
+    # "0.9 BLEU worse than" compares two settings
+    change_after = re.compile(r"^\s*(?:worse|better|higher|lower|less|more|behind|ahead|below|above|short|gain|drop|improvement|increase|decrease)\b", re.IGNORECASE)
 
     for idx, c in enumerate(exp_chunks, start=1):
         if len(records) >= 4:
             break
         # A record carries one page reference, so metrics on different pages become separate records.
         metrics_by_page: dict[int, tuple[list[ExperimentMetric], list[str]]] = {}
-        for match in islice(metric_pat.finditer(c.text), 3):
+        accepted_count = 0
+        found = [(m.start(), m.end(), m.group(1), m.group(2), m.group(3), m) for m in metric_pat.finditer(c.text)]
+        taken = [(start, end) for start, end, *_ in found]
+        for m in value_first_pat.finditer(c.text):
+            if gain_before.search(c.text[max(0, m.start() - 30) : m.start()]) or change_after.match(
+                c.text[m.end() : m.end() + 20]
+            ):
+                continue
+            if any(start < m.end() and m.start() < end for start, end in taken):
+                continue
+            found.append((m.start(), m.end(), m.group(3), m.group(1), m.group(2), m))
+        for _start, _end, name_text, value_text, unit_text, match in sorted(found, key=lambda f: f[0]):
+            trailing = c.text[match.end() : match.end() + 28]
+            # Skip equation definitions, e.g. "F1 = 1 / |Q|" or "F1 = 2 * P * R", even when broken across PDF
+            # lines. An error margin ("91.2 ± 0.3") or a second value ("0.91/0.89") is a real result.
+            if (
+                "=" in match.group(0)
+                and not unit_text
+                and re.match(r"\s*(?:\|[A-Za-z]+\||[∑∏]|[*×·/]\s*[|(A-Za-z]|X\s+[a-z]\s*=)", trailing)
+            ):
+                continue
+            m_name = name_text.strip()
+            val = value_text.replace(",", "").strip()
+            unit = unit_text
             quote = _quote_around(c.text, match.start(), match.end())
-            page_metrics, page_quotes = metrics_by_page.setdefault(_page_of_quote(page_keys, c, quote), ([], []))
+            quote_page = _page_of_quote(page_keys, c, quote)
+            result_key = (m_name.lower(), val, quote_page)
+            if result_key in seen_results:
+                continue
+            seen_results.add(result_key)
+            page_metrics, page_quotes = metrics_by_page.setdefault(quote_page, ([], []))
             if quote not in page_quotes:
                 page_quotes.append(quote)
-            m_name = match.group(1).strip()
-            val = match.group(2).replace(",", "").strip()
-            unit = match.group(3)
             page_metrics.append(
                 ExperimentMetric(
                     metric_name=m_name.upper()
-                    if m_name.lower() in ["bleu", "rouge", "auc", "mrr", "ndcg", "f1"]
+                    if m_name.lower() in ["bleu", "rouge", "glue", "auc", "mrr", "ndcg", "f1"]
                     else m_name.capitalize(),
                     value=val,
                     unit=unit,
                     raw_excerpt=match.group(0),
                 )
             )
+            accepted_count += 1
+            if accepted_count >= 5:
+                break
 
         # Only register an experiment record when real quantitative metrics were detected
         for page, (found_metrics, evidence_quotes) in sorted(metrics_by_page.items()):
@@ -1239,7 +1272,7 @@ def download_docx_report(db: Session, report_id: str, user_id: str, data_dir: Pa
     try:
         file_path.relative_to(reports_dir)
     except ValueError:
-        raise HTTPException(status_code=403, detail="Access denied: path traversal detected")
+        raise HTTPException(status_code=403, detail="Access denied: path traversal detected") from None
 
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="Report file not found on disk")

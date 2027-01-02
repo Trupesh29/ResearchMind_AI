@@ -1,7 +1,41 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Menu, Folder, User as UserIcon, RefreshCw } from "lucide-react";
 import { StatusPill } from "../ui/StatusPill";
 import { ReadyResponse, PublicConfigResponse } from "../../api/types";
+import { api } from "../../api/client";
+import {
+  getSelectedWorkspaceId,
+  WORKSPACE_SELECTION_EVENT,
+} from "../../lib/selectedWorkspace";
+
+/** The name of the workspace the pages are using, kept current as it changes. */
+function useSelectedWorkspaceName(): string | null {
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    let latest = 0;
+    const refresh = () => {
+      const request = ++latest;
+      const id = getSelectedWorkspaceId();
+      if (!id) {
+        setName(null);
+        return;
+      }
+      api
+        .getWorkspace(id)
+        .then((ws) => request === latest && setName(ws.name))
+        .catch(() => request === latest && setName(null));
+    };
+    refresh();
+    window.addEventListener(WORKSPACE_SELECTION_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      latest += 1;
+      window.removeEventListener(WORKSPACE_SELECTION_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+  return name;
+}
 
 interface TopbarProps {
   onOpenMobileNav: () => void;
@@ -22,6 +56,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   onRefreshStatus,
   isRefreshing,
 }) => {
+  const workspaceName = useSelectedWorkspaceName();
   return (
     <header
       className="topbar-header"
@@ -100,9 +135,9 @@ export const Topbar: React.FC<TopbarProps> = ({
               whiteSpace: "nowrap",
             }}
           >
-            {configData?.default_user?.display_name
-              ? "Research workspace"
-              : "Local Workspace (Pending Setup)"}
+            {!configData?.default_user?.display_name
+              ? "Local Workspace (Pending Setup)"
+              : workspaceName || "No workspace selected"}
           </span>
         </div>
       </div>

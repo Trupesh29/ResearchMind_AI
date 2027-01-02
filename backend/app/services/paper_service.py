@@ -464,7 +464,7 @@ def delete_paper(db: Session, user_id: str, paper_id: str, settings: Settings | 
                         message="Failed to delete paper file from storage. Deletion aborted to preserve retryable state.",
                         status_code=500,
                         details={"paper_id": paper_id},
-                    )
+                    ) from exc
             else:
                 # File is not at storage_path; check if already staged in quarantine (e.g. prior rollback restoration failure)
                 adopted = quarantine_service.find_adoptable_quarantine(
@@ -490,14 +490,14 @@ def delete_paper(db: Session, user_id: str, paper_id: str, settings: Settings | 
                 message="Database error during paper deletion. Deletion aborted and original file preserved.",
                 status_code=500,
                 details={"paper_id": paper_id},
-            )
+            ) from exc
         else:
             raise AppException(
                 code=ErrorCode.DATABASE_ERROR,
                 message="Database error during paper deletion and failed to restore file. File quarantined for recovery.",
                 status_code=500,
                 details={"paper_id": paper_id, "status": "quarantined_for_recovery"},
-            )
+            ) from exc
 
     quarantine_service.remove_derived_files(cfg.DATA_DIR, paper_ids=[paper_id])
 

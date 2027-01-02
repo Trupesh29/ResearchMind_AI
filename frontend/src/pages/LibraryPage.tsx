@@ -13,8 +13,10 @@ import { PaperList } from "../components/library/PaperList";
 import { PdfViewerModal } from "../components/library/PdfViewerModal";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Button } from "../components/ui/Button";
-
-const STORAGE_KEY_SELECTED_WS = "researchmind_selected_workspace_id";
+import {
+  getSelectedWorkspaceId,
+  setSelectedWorkspaceId as storeSelectedWorkspace,
+} from "../lib/selectedWorkspace";
 
 interface LibraryPageProps {
   onNavigate?: (path: string) => void;
@@ -88,7 +90,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       if (items.length === 0) {
         setSelectedWorkspace(null);
         selectedWorkspaceRef.current = null;
-        localStorage.removeItem(STORAGE_KEY_SELECTED_WS);
+        storeSelectedWorkspace(null);
         return;
       }
 
@@ -97,12 +99,12 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       const targetId =
         selectIdAfter ||
         currentSelectedId ||
-        localStorage.getItem(STORAGE_KEY_SELECTED_WS);
+        getSelectedWorkspaceId();
       const matched = items.find((w) => w.id === targetId);
       const active = matched || items[0];
       setSelectedWorkspace(active);
       selectedWorkspaceRef.current = active;
-      localStorage.setItem(STORAGE_KEY_SELECTED_WS, active.id);
+      storeSelectedWorkspace(active.id);
     } catch (err: any) {
       setPageError(err?.message || "Failed to load research workspaces.");
     } finally {
@@ -257,7 +259,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     setIsLoadingMore(false);
     setSelectedWorkspace(ws);
     selectedWorkspaceRef.current = ws;
-    localStorage.setItem(STORAGE_KEY_SELECTED_WS, ws.id);
+    storeSelectedWorkspace(ws.id);
     setSearchQuery("");
     setLastBatchResult(null);
   };
@@ -547,6 +549,10 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             nextCursor={nextCursor}
             onLoadMore={loadMorePapers}
             isLoadingMore={isLoadingMore}
+            otherWorkspacesWithPapers={workspaces.filter(
+              (w) => w.id !== selectedWorkspace?.id && w.paper_count > 0,
+            )}
+            onSwitchWorkspace={handleSelectWorkspace}
           />
         </>
       )}
@@ -580,7 +586,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       <ConfirmDialog
         isOpen={!!deletingPaper}
         title="Delete Research Paper"
-        description={`Are you sure you want to delete "${deletingPaper?.title || deletingPaper?.original_filename}"? This action removes the document record and cleans up the stored file from disk.`}
+        description={`Are you sure you want to delete "${deletingPaper?.title || deletingPaper?.original_filename}"? This removes the document and its stored file from this computer. It cannot be undone.`}
         confirmLabel="Delete Paper"
         cancelLabel="Cancel"
         variant="danger"

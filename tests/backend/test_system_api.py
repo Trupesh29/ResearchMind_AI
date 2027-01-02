@@ -38,7 +38,8 @@ def test_ready_endpoint_healthy(client: TestClient):
     )
     assert data["checks"]["storage"]["message"] == "Storage directory writable"
     assert data["checks"]["generator"]["configured"] is True
-    assert data["checks"]["generator"]["connectivity"] == "unverified"
+    # The offline answer mode calls no model, so there is no connection to verify.
+    assert data["checks"]["generator"]["connectivity"] == "offline"
     assert data["checks"]["ml_environment"]["model_loaded"] is False
     assert data["checks"]["ml_environment"]["runtime_status"] == "unverified"
 

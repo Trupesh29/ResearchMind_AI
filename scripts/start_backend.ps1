@@ -13,6 +13,7 @@ $ProjectRoot = (Resolve-Path "$PSScriptRoot\..").Path
 
 $prevOpenBlas = [Environment]::GetEnvironmentVariable("OPENBLAS_NUM_THREADS", "Process")
 $prevOmp = [Environment]::GetEnvironmentVariable("OMP_NUM_THREADS", "Process")
+$prevHost = [Environment]::GetEnvironmentVariable("HOST", "Process")
 $prevAssetMode = [Environment]::GetEnvironmentVariable("MODEL_ASSET_MODE", "Process")
 $prevHfOffline = [Environment]::GetEnvironmentVariable("HF_HUB_OFFLINE", "Process")
 $prevTrOffline = [Environment]::GetEnvironmentVariable("TRANSFORMERS_OFFLINE", "Process")
@@ -42,10 +43,13 @@ try {
 
     Write-Host "Starting ResearchMind AI FastAPI Backend on http://${HostAddress}:${Port}..." -ForegroundColor Cyan
     Write-Host "Runtime Profile: CpuProfile=$CpuProfile (OPENBLAS_NUM_THREADS=$($env:OPENBLAS_NUM_THREADS), OMP_NUM_THREADS=$($env:OMP_NUM_THREADS)), MODEL_ASSET_MODE=$($env:MODEL_ASSET_MODE)" -ForegroundColor DarkCyan
+    # The backend refuses to run without a login on a network address, and reads that address from HOST.
+    $env:HOST = $HostAddress
     & $uvicornExe backend.app.main:app --host $HostAddress --port $Port --reload
 } finally {
     [Environment]::SetEnvironmentVariable("OPENBLAS_NUM_THREADS", $prevOpenBlas, "Process")
     [Environment]::SetEnvironmentVariable("OMP_NUM_THREADS", $prevOmp, "Process")
+    [Environment]::SetEnvironmentVariable("HOST", $prevHost, "Process")
     [Environment]::SetEnvironmentVariable("MODEL_ASSET_MODE", $prevAssetMode, "Process")
     [Environment]::SetEnvironmentVariable("HF_HUB_OFFLINE", $prevHfOffline, "Process")
     [Environment]::SetEnvironmentVariable("TRANSFORMERS_OFFLINE", $prevTrOffline, "Process")

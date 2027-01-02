@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.config import Settings, settings as default_settings
 from backend.app.core.errors import AppException, ErrorCode
-from backend.app.db.models import Conversation, Message, Page, Paper, Workspace, utcnow_iso
+from backend.app.db.models import Chunk, Conversation, Message, Page, Paper, Workspace, utcnow_iso
 from backend.app.schemas.assistant import (
     CitationItem,
     ConversationDetail,
@@ -61,6 +61,13 @@ PRONOUNS = {"it", "its", "they", "them", "their", "this", "that", "these", "thos
 # "Tell me more" asks for more of the previous topic and names none of its own.
 ELABORATION_WORDS = {"tell", "me", "more", "detail", "details", "further", "elaborate", "go", "please",
                      "can", "could", "you"}
+# Words that ask about the selected papers as a whole ("what is the paper about?") rather than a topic inside them
+OVERVIEW_WORDS = {
+    "paper", "papers", "article", "articles", "study", "studies", "document", "documents", "work", "about",
+    "summary", "summarize", "summarise", "overview", "main", "idea", "ideas", "topic", "topics", "gist", "key",
+    "point", "points", "contribution", "contributions", "purpose", "goal", "goals", "difference", "differences",
+    "differ", "similarities", "similar", "versus", "vs", "both", "two", "each", "other", "give", "list", "all",
+}
 
 
 def _match_terms(tokens: Iterable[str]) -> set[str]:
@@ -145,6 +152,51 @@ class AssistantService:
         return re.findall(r"\w+", text)
 
     @classmethod
+    def _is_overview_question(cls, query: str) -> bool:
+        """True for "what is the paper about?" or "differences between the papers": no topic of its own."""
+        words = set(cls._question_words(query))
+        return bool(words & OVERVIEW_WORDS) and not words - QUERY_STOP_WORDS - ELABORATION_WORDS - OVERVIEW_WORDS
+
+    @classmethod
+    def _opening_passages(
+        cls, db: Session, papers: List[Paper], like: RetrievalPassage | None
+    ) -> List[RetrievalPassage]:
+        """The first abstract passage of each paper, which says what the paper is about."""
+        opening: List[RetrievalPassage] = []
+        for paper in papers:
+            chunk = db.execute(
+                select(Chunk)
+                .where(
+                    Chunk.paper_id == paper.id,
+                    Chunk.run_id == paper.published_run_id,
+                    Chunk.section == "abstract",
+                    Chunk.is_excluded == 0,
+                    Chunk.is_deleted == 0,
+                )
+                .order_by(Chunk.chunk_index)
+                .limit(1)
+            ).scalar_one_or_none()
+            if chunk is None:
+                continue
+            opening.append(
+                RetrievalPassage(
+                    chunk_id=chunk.id,
+                    paper_id=paper.id,
+                    paper_title=paper.title,
+                    section=chunk.section,
+                    page_start=chunk.page_start,
+                    page_end=chunk.page_end,
+                    text=chunk.text,
+                    score=like.score if like else 1.0,
+                    rank=len(opening) + 1,
+                    index_version=like.index_version if like else 0,
+                    model_name=like.model_name if like else "",
+                    model_revision=like.model_revision if like else "",
+                )
+            )
+        return opening
+
+    @classmethod
     def _names_own_topic(cls, query: str) -> bool:
         """False when the question only makes sense together with the previous one."""
         words = set(cls._question_words(query))
@@ -161,7 +213,7 @@ class AssistantService:
         from recent turns in the active conversation without leaking external context.
         """
         clean_q = query.strip()
-        if not recent_messages:
+        if not recent_messages or cls._is_overview_question(clean_q):
             return clean_q
 
         # If user asks a follow-up (e.g. "what was its accuracy?", "and the learning rate?", "why?")
@@ -372,7 +424,7 @@ class AssistantService:
 
         claim_sequence = re.findall(r"\b[a-zA-Z0-9_\-]+\b", claim_sentence.lower())
         claim_ordered = [word for word in claim_sequence if word not in stops]
-        claim_bigrams = list(zip(claim_ordered, claim_ordered[1:]))
+        claim_bigrams = list(zip(claim_ordered, claim_ordered[1:], strict=False))
         required_bigrams = 1 if len(claim_bigrams) <= 3 else max(2, len(claim_bigrams) // 2)
 
         candidates: List[Tuple[int, str, List[str]]] = []
@@ -458,7 +510,7 @@ class AssistantService:
             return True
 
         def _candidate_supports_claim(sent: str, sentence_ordered: List[str]) -> bool:
-            source_bigrams = set(zip(sentence_ordered, sentence_ordered[1:]))
+            source_bigrams = set(zip(sentence_ordered, sentence_ordered[1:], strict=False))
             matching_bigrams = sum(1 for pair in claim_bigrams if pair in source_bigrams)
             if not (bool(claim_bigrams) and matching_bigrams >= required_bigrams):
                 return False
@@ -476,12 +528,15 @@ class AssistantService:
                 if nli_scores is not None:
                     ent_thresh = effective_settings.NLI_ENTAILMENT_THRESHOLD
                     con_thresh = effective_settings.NLI_CONTRADICTION_THRESHOLD
-                    for sent, score in zip(top_sentences, nli_scores):
+                    for sent, score in zip(top_sentences, nli_scores, strict=True):
                         if score["contradiction"] >= con_thresh:
                             continue
-                        if score["entailment"] >= ent_thresh and score["entailment"] > score["contradiction"]:
-                            if _passes_numeric_and_polarity_checks(sent):
-                                return True, _format_quote(sent), "nli"
+                        if (
+                            score["entailment"] >= ent_thresh
+                            and score["entailment"] > score["contradiction"]
+                            and _passes_numeric_and_polarity_checks(sent)
+                        ):
+                            return True, _format_quote(sent), "nli"
                     return False, "", "nli"
 
         if not candidates:
@@ -822,7 +877,25 @@ class AssistantService:
         cleaned_answer = re.sub(r" +([.,;])", r"\1", cleaned_answer)
         cleaned_answer = re.sub(r"  +", " ", cleaned_answer)
         if has_sentinel_markers:
-            cleaned_answer = re.sub(r"\u27e6(\d+)\u27e7", r"[\1]", cleaned_answer)
+            # Number citations in reading order with no gaps, skipping numbers the quoted text itself uses
+            renumber: dict[int, int] = {}
+            next_number = 1
+            for found in re.findall(r"\u27e6(\d+)\u27e7", cleaned_answer):
+                if int(found) not in renumber:
+                    while next_number in plain_ref_nums:
+                        next_number += 1
+                    renumber[int(found)] = next_number
+                    next_number += 1
+            cleaned_answer = re.sub(
+                r"\u27e6(\d+)\u27e7", lambda m: f"[{renumber[int(m.group(1))]}]", cleaned_answer
+            )
+            citations = sorted(
+                (
+                    c.model_copy(update={"citation_id": f"[{renumber.get(int(c.citation_id[1:-1]), int(c.citation_id[1:-1]))}]"})
+                    for c in citations
+                ),
+                key=lambda c: int(c.citation_id[1:-1]),
+            )
         # Exact copies need no check, so the label describes how the remaining claims were checked.
         checked_paths = executed_paths - {"verbatim"}
         if not executed_paths:
@@ -845,6 +918,22 @@ class AssistantService:
             delay = max(delay, float(retry_after))
         time.sleep(min(delay, 8.0))
 
+    @staticmethod
+    def _record_hosted_spend(settings: Settings, data: Dict[str, Any], prompt: str) -> None:
+        """Record a billed reply, usable or not. Failing to record it must not lose the paid answer."""
+        from backend.app.services.budget_ledger import estimate_cost_usd, is_local_model, record_spend_usd
+
+        if is_local_model(settings.GENERATOR_BASE_URL):
+            return
+        try:
+            usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+            prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or len(prompt) // 4)
+            completion_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or 1000)
+            cost = estimate_cost_usd(settings.GENERATOR_MODEL, prompt_tokens, completion_tokens)
+            record_spend_usd(settings.DATA_DIR, cost)
+        except Exception:
+            logger.exception("Hosted generator spend could not be recorded")
+
     @classmethod
     def _call_hosted_generator(
         cls,
@@ -854,7 +943,11 @@ class AssistantService:
         settings: Settings,
     ) -> str:
         """Invoke a configured hosted LLM provider (OpenAI, OpenAI-compatible, or Anthropic)."""
+        from backend.app.services.budget_ledger import check_budget_available, is_local_model
+
         provider = (settings.GENERATOR_PROVIDER or "").strip().lower()
+        if not is_local_model(settings.GENERATOR_BASE_URL):
+            check_budget_available(settings.DATA_DIR, settings.GENERATOR_BUDGET_USD)
         api_key = (settings.GENERATOR_API_KEY or "").strip()
         if not api_key:
             raise AppException(
@@ -945,6 +1038,7 @@ class AssistantService:
                         message=f"Hosted generator '{provider}' returned malformed JSON payload.",
                         status_code=502,
                     )
+                cls._record_hosted_spend(settings, data, system_prompt + user_prompt)
                 if provider == "anthropic":
                     content_blocks = data.get("content")
                     if not isinstance(content_blocks, list):
@@ -1055,7 +1149,13 @@ class AssistantService:
             safe_passages.append(safe_p)
 
         asked = user_query or query
-        should_abstain, reason = cls.evaluate_abstention_need(query, safe_passages)
+        # A general question about the papers is answered from each paper's abstract
+        overview_passages: List[RetrievalPassage] = []
+        if cls._is_overview_question(asked):
+            for p in safe_passages:
+                if p.section == "abstract" and p.paper_id not in {o.paper_id for o in overview_passages}:
+                    overview_passages.append(p)
+        should_abstain, reason = (False, "") if overview_passages else cls.evaluate_abstention_need(query, safe_passages)
         if not should_abstain and asked != query and cls._names_own_topic(asked):
             # Evidence for the borrowed topic alone does not answer the question that was typed.
             should_abstain, reason = cls.evaluate_abstention_need(asked, safe_passages)
@@ -1071,7 +1171,9 @@ class AssistantService:
             }
 
         # Grounded answer generation from retrieved sources
-        if mode == "comparison" and len({p.paper_id for p in safe_passages}) > 1:
+        if overview_passages and provider == "mock":
+            primary_passages = overview_passages
+        elif mode == "comparison" and len({p.paper_id for p in safe_passages}) > 1:
             selected_indices: list[int] = []
             seen_papers: set[str] = set()
             for idx_p, p in enumerate(safe_passages):
@@ -1106,8 +1208,18 @@ class AssistantService:
             re.IGNORECASE,
         )
 
+        from backend.app.services.text_filters import is_metadata_or_fragment, is_metadata_sentence
+
+        is_meta_query = bool(
+            re.search(r"\b(?:published|journal|volume|issue|author|authors|translated|university|affiliation|doi|arxiv)\b", query_lower)
+        )
+
         def relevant_sentences(passage: RetrievalPassage) -> List[str]:
             sentences = cls._split_sentences(passage.text)
+            if overview_passages:
+                # The opening of the abstract, without its "Abstract" heading, notices or fragments
+                opening = [re.sub(r"^abstract[\s.:\u2014-]+", "", s, flags=re.IGNORECASE) for s in sentences]
+                return [s for s in opening if not is_metadata_or_fragment(s, passage.paper_title or "")][:3]
             if not query_terms:
                 return sentences
             matched = []
@@ -1119,6 +1231,10 @@ class AssistantService:
                 if is_temporal_query and not temporal_cue_re.search(sentence):
                     continue
                 matched.append(sentence)
+            if not is_meta_query and matched:
+                non_meta = [s for s in matched if not is_metadata_sentence(s)]
+                if non_meta:
+                    return non_meta
             return matched
 
         def _escape_sentinels(text: str) -> str:
@@ -1148,6 +1264,13 @@ class AssistantService:
                 for paper_title, items in grouped.values():
                     for idx, p in items:
                         append_source_sentences(p, idx, prefix=f"{paper_title}: ")
+            elif overview_passages and len(primary_passages) > 1:
+                for idx, p in enumerate(primary_passages, start=1):
+                    # The paper's title introduces its first sentence only
+                    first = len(paragraphs)
+                    append_source_sentences(p, idx)
+                    if len(paragraphs) > first:
+                        paragraphs[first] = f"{_escape_sentinels(p.paper_title or '')}: {paragraphs[first]}"
             else:
                 for idx, p in enumerate(primary_passages, start=1):
                     append_source_sentences(p, idx)
@@ -1294,8 +1417,18 @@ class AssistantService:
             user_id=ws.user_id,
             request=ret_req,
         )
+        retrieved = ret_result.passages
+        if cls._is_overview_question(req.query):
+            # A search for "paper about" finds notices and footnotes that mention "paper"; the abstracts answer it
+            in_order = sorted(papers, key=lambda p: req.selected_paper_ids.index(p.id))
+            opening = cls._opening_passages(db, in_order, retrieved[0] if retrieved else None)
+            opening_ids = {p.chunk_id for p in opening}
+            retrieved = opening + [
+                p.model_copy(update={"rank": len(opening) + i})
+                for i, p in enumerate((p for p in retrieved if p.chunk_id not in opening_ids), start=1)
+            ]
         passages: List[RetrievalPassage] = cls._attach_multipage_source_texts(
-            db, ret_result.passages, {p.id: p for p in papers}
+            db, retrieved, {p.id: p for p in papers}
         )
         ret_duration_ms = round((time.perf_counter() - t_ret_start) * 1000, 2)
 
@@ -1420,15 +1553,15 @@ class AssistantService:
                 try:
                     raw_cits = json.loads(m.citations_json)
                     citations = [CitationItem(**cit) for cit in raw_cits]
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("Failed to parse citations_json for message %s: %s", m.id, exc)
 
             pids = []
             if m.selected_paper_ids_json:
                 try:
                     pids = json.loads(m.selected_paper_ids_json)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("Failed to parse selected_paper_ids_json for message %s: %s", m.id, exc)
 
             messages_resp.append(
                 MessageResponse(

@@ -32,7 +32,8 @@ export interface ReadyResponse {
     };
     generator: {
       provider: string;
-      model: string;
+      /** null when no model is called (the offline "mock" mode). */
+      model: string | null;
       configured: boolean;
       connectivity: string;
       status: string;
@@ -62,6 +63,8 @@ export interface WorkspaceItem {
   created_at: string;
   paper_count: number;
   ready_count: number;
+  /** Papers whose processing failed. Older servers leave it out. */
+  failed_count?: number;
 }
 
 export interface WorkspaceDetail extends WorkspaceItem {

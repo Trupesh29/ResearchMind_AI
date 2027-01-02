@@ -94,13 +94,13 @@ def request_reprocess(
     try:
         enqueue_validation_job(db, paper_id=paper_id, run_id=new_run_id)
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
         raise AppException(
             code=ErrorCode.INVALID_REQUEST,
             message=f"Paper {paper_id} has an active processing job in progress.",
             status_code=409,
-        )
+        ) from exc
 
     return get_paper_status_details(db, user_id, paper_id)
 

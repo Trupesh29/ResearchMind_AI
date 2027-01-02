@@ -91,8 +91,9 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
           const allPapers: PaperItem[] = [];
           for (const ws of sortedWs) {
             try {
-              const res = await api.listPapers(ws.id, { limit: 50 });
-              if (res?.items) allPapers.push(...res.items);
+              allPapers.push(
+                ...(await api.listAllPapers(ws.id, { status: "ready" })),
+              );
             } catch (error) {
               failures.push(
                 `Could not load papers from ${ws.name}: ${error instanceof Error ? error.message : "unknown error"}`,
@@ -1066,7 +1067,11 @@ export const ResearchExplorerPage: React.FC<ResearchExplorerPageProps> = ({
                                 color: "var(--text-primary)",
                               }}
                             >
-                              {sec.section_title}
+                              {sec.section_title?.toLowerCase() === "unknown"
+                                ? "Unheaded Body"
+                                : sec.section_title?.toLowerCase() === "body"
+                                  ? "Document Body"
+                                  : sec.section_title}
                             </span>
                             <Badge
                               variant={

@@ -9,7 +9,7 @@ import {
   ChevronDown,
   Sliders,
 } from "lucide-react";
-import { PaperItem } from "../../api/types";
+import { PaperItem, WorkspaceItem } from "../../api/types";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 
@@ -26,6 +26,9 @@ interface PaperListProps {
   nextCursor?: string | null;
   onLoadMore?: () => void;
   isLoadingMore?: boolean;
+  /** Other workspaces that hold papers, offered when this one is empty. */
+  otherWorkspacesWithPapers?: WorkspaceItem[];
+  onSwitchWorkspace?: (workspace: WorkspaceItem) => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -58,6 +61,8 @@ export const PaperList: React.FC<PaperListProps> = ({
   onDeletePaper,
   onOpenQualityCenter,
   isLoading,
+  otherWorkspacesWithPapers = [],
+  onSwitchWorkspace,
   hasFailed = false,
   nextCursor,
   onLoadMore,
@@ -199,6 +204,35 @@ export const PaperList: React.FC<PaperListProps> = ({
                 ? "Use Retry above to try again."
                 : "Upload PDF research papers above to begin building your library."}
           </p>
+          {!searchQuery.trim() &&
+            !hasFailed &&
+            onSwitchWorkspace &&
+            otherWorkspacesWithPapers.length > 0 && (
+              <div
+                style={{
+                  marginTop: "16px",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: "8px",
+                  justifyContent: "center",
+                  alignItems: "center",
+                }}
+              >
+                <span style={{ fontSize: "13px", color: "var(--text-secondary)" }}>
+                  Your papers are in another workspace:
+                </span>
+                {otherWorkspacesWithPapers.map((ws) => (
+                  <Button
+                    key={ws.id}
+                    variant="soft"
+                    size="sm"
+                    onClick={() => onSwitchWorkspace(ws)}
+                  >
+                    {`${ws.name} (${ws.paper_count} paper${ws.paper_count === 1 ? "" : "s"})`}
+                  </Button>
+                ))}
+              </div>
+            )}
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column" }}>
