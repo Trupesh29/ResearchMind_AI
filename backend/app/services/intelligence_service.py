@@ -886,6 +886,67 @@ def _quote_around(text: str, start: int, end: int) -> str:
     return re.sub(r"\s+", " ", text[left:right]).strip()
 
 
+# Rows of the paper's own model read from each table, and from all tables together
+TABLE_ROWS_PER_TABLE = 2
+TABLE_RECORDS = 8
+
+
+def _table_experiments(
+    db: Session, paper: Paper, run_id: str, chunks: list[Chunk], first_citation: int
+) -> list[ExperimentRecord]:
+    """Results of the paper's own model in its tables, such as "Transformer (big)" in Table 2."""
+    from backend.app.services.table_results import is_own_row, own_model_names, tables_on_page
+
+    abstract = next((c.text for c in chunks if "abstract" in c.section.lower()), "")
+    names = own_model_names(paper.title or "", abstract)
+    pages = db.execute(
+        select(Page.page_number, Page.blocks_json)
+        .where(Page.paper_id == paper.id, Page.run_id == run_id, Page.blocks_json.is_not(None))
+        .order_by(Page.page_number)
+    ).all()
+    records: list[ExperimentRecord] = []
+    for page_number, blocks_json in pages:
+        try:
+            blocks = json.loads(blocks_json)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(blocks, list) or not any(isinstance(b, dict) and b.get("words") for b in blocks):
+            continue
+        for table in tables_on_page(page_number, [b for b in blocks if isinstance(b, dict)]):
+            # Papers list their best setting last
+            own_rows = [row for row in table.rows if is_own_row(row, names)][-TABLE_ROWS_PER_TABLE:]
+            for row_index, row in enumerate(own_rows, start=1):
+                if len(records) >= TABLE_RECORDS:
+                    return records
+                records.append(
+                    ExperimentRecord(
+                        experiment_id=f"exp-{paper.id[:8]}-t{table.number}-{row_index}",
+                        paper_id=paper.id,
+                        task="Empirical Evaluation & Performance",
+                        method=f"{row.label} (Table {table.number})",
+                        metrics=[
+                            ExperimentMetric(
+                                metric_name=column,
+                                value=value.rstrip("%"),
+                                unit="%" if value.endswith("%") else None,
+                                raw_excerpt=row.text,
+                            )
+                            for column, value in row.values.items()
+                        ],
+                        limitations="No explicit limitations documented in excerpt.",
+                        provenance=SummaryCitation(
+                            citation_id=first_citation + len(records),
+                            paper_id=paper.id,
+                            paper_title=paper.title,
+                            page_number=page_number,
+                            section_title=f"Table {table.number}",
+                            quote=row.text,
+                        ),
+                    )
+                )
+    return records
+
+
 def extract_experiments(db: Session, paper_id: str, user_id: str) -> ExperimentExtractResponse:
     paper = _ensure_paper_access(db, paper_id, user_id)
     _ensure_paper_ready(paper)
@@ -1033,6 +1094,7 @@ def extract_experiments(db: Session, paper_id: str, user_id: str) -> ExperimentE
                 )
             )
 
+    records.extend(_table_experiments(db, paper, run_id, chunks, first_citation=len(records) + 1))
     status = "experiments_extracted" if records else "no_experiments_detected"
 
     return ExperimentExtractResponse(

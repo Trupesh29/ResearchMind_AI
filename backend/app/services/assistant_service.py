@@ -305,7 +305,12 @@ class AssistantService:
 
     @classmethod
     def _iter_sentence_boundaries(cls, text: str):
-        for boundary in re.finditer(r"(?:[.!?](?:\s+|$)|\n+)", text):
+        # A footnote number can follow the full stop ("library.1 Because"). After a letter or closing quote only,
+        # so "28.4 BLEU" and "Section 4.1 The" stay whole.
+        for boundary in re.finditer(
+            r"(?:(?<=[A-Za-z)\]\u201d\"\u2019])[.!?][\u201d\"\u2019]?\d{1,2}\s+(?=[A-Z\u201c\"(])|[.!?][\u201d\"\u2019]?(?:\s+|$)|\n+)",
+            text,
+        ):
             token = boundary.group(0)
             if "\n" not in token and token.startswith("."):
                 prefix = text[: boundary.start() + 1]
@@ -327,7 +332,10 @@ class AssistantService:
         sentences: List[str] = []
         start = 0
         for boundary in cls._iter_sentence_boundaries(stripped):
-            segment = stripped[start : boundary.start() + (0 if "\n" in boundary.group(0) else 1)].strip()
+            token = boundary.group(0)
+            # Keep the full stop and a closing quote; drop the footnote number
+            kept = 0 if token.startswith("\n") else len(re.match(r"[.!?][\u201d\"\u2019]?", token).group(0))
+            segment = stripped[start : boundary.start() + kept].strip()
             if segment:
                 sentences.append(segment)
             start = boundary.end()
@@ -1243,8 +1251,15 @@ class AssistantService:
         def _unescape_sentinels(text: str) -> str:
             return text.replace("\ue000", "\u27e6").replace("\ue001", "\u27e7")
 
+        # Passages overlap, so a sentence can come twice, once cut off at a passage's edge
+        quoted: list[str] = []
+
         def append_source_sentences(passage: RetrievalPassage, idx: int, prefix: str = "") -> None:
             for sentence in relevant_sentences(passage):
+                key = re.sub(r"[^a-z0-9]", "", sentence.lower())
+                if not key or any(key.startswith(q) or q.startswith(key) for q in quoted):
+                    continue
+                quoted.append(key)
                 sentence = _escape_sentinels(re.sub(r"[.!?]+$", "", sentence).strip())
                 safe_prefix = _escape_sentinels(prefix) if prefix else ""
                 if safe_prefix:

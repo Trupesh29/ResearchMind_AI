@@ -160,3 +160,52 @@ def test_citation_numbers_have_no_gaps(tmp_path):
     assert abstained is False
     assert [c.citation_id for c in citations] == ["[1]", "[2]"]
     assert "[1]" in answer and "[2]" in answer and "[3]" not in answer
+
+
+def test_a_footnote_number_after_a_full_stop_still_ends_the_sentence():
+    text = (
+        "BERT's encoder is based on the original implementation and released in the tensor2tensor library.1 "
+        "Because the use of Transformers has become common, we refer readers to “The Annotated Transformer.”2 "
+        "In this work, we denote the number of self-attention heads as A.3 We primarily report results on two "
+        "model sizes. Our model achieves 28.4 BLEU on the task. Section 4.1 The model is small."
+    )
+    assert AssistantService._split_sentences(text) == [
+        "BERT's encoder is based on the original implementation and released in the tensor2tensor library.",
+        "Because the use of Transformers has become common, we refer readers to “The Annotated Transformer.”",
+        "In this work, we denote the number of self-attention heads as A.",
+        "We primarily report results on two model sizes.",
+        "Our model achieves 28.4 BLEU on the task.",
+        "Section 4.1 The model is small.",
+    ]
+
+
+def test_a_footnote_number_before_a_line_break_keeps_the_full_stop():
+    # As stored from the BERT PDF: the footnote number ends the line
+    text = "such as “The Annotated Transformer.”2\n\nIn this work, we denote the number of\nheads as A.3 We report results."
+    first = AssistantService._split_sentences(text)
+    assert first == [
+        "such as “The Annotated Transformer.”",
+        "In this work, we denote the number of",
+        "heads as A.",
+        "We report results.",
+    ]
+    # The answer step splits the joined text again and must find the same full stops
+    assert "such as “The Annotated Transformer.”" in AssistantService._split_sentences(" ".join(first))
+
+
+def test_a_sentence_in_two_overlapping_passages_is_quoted_once(tmp_path):
+    full = (
+        "BERT's model architecture is a multi-layer bidirectional Transformer encoder based on the original "
+        "implementation described in Vaswani et al. (2017) and released in the tensor2tensor library."
+    )
+    # The next passage overlaps the first and is cut off in the middle of the same sentence
+    cut = "BERT's model architecture is a multi-layer bidirectional Transformer encoder based on the original"
+    answer, abstained, citations, _ = AssistantService.generate_grounded_answer_with_metadata(
+        query="What is the Transformer encoder based on?",
+        passages=[_passage("c1", full), _passage("c2", cut)],
+        mode="concise",
+        settings=Settings(GENERATOR_PROVIDER="mock", DATA_DIR=tmp_path),
+    )
+    assert abstained is False
+    assert answer.count("BERT's model architecture") == 1
+    assert len(citations) == 1

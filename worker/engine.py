@@ -557,6 +557,7 @@ class WorkerEngine:
                             "bbox": b.bbox,
                             "text": b.text,
                             "text_hash": b.text_hash,
+                            **({"words": b.words} if b.words else {}),
                         }
                         for b in p.blocks
                     ]

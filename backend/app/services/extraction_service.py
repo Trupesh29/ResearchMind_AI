@@ -53,6 +53,12 @@ class ExtractedBlock:
     bbox: list[float]  # [x0, y0, x1, y1] in PDF points (72 DPI, top-left origin)
     text: str
     text_hash: str
+    # [x0, y0, x1, y1, word] for blocks of short lines, such as table cells: tables are read from word positions
+    words: list[list] = field(default_factory=list)
+
+
+# A block whose lines average this many characters or fewer may be part of a table
+TABLE_LINE_LENGTH = 30
 
 
 @dataclass
@@ -193,6 +199,13 @@ def extract_pdf(pdf_path: Path | str) -> ExtractionResult:
             # block_type == 0 indicates text; 1 indicates image
             blocks_raw = page.get_text("blocks")
             extracted_blocks: list[ExtractedBlock] = []
+            words_by_block: dict[int, list[list]] = {}
+            for word in page.get_text("words"):
+                word_rect = fitz.Rect(word[:4]) * page.rotation_matrix if rotation != 0 else fitz.Rect(word[:4])
+                word_rect.normalize()
+                words_by_block.setdefault(word[5], []).append(
+                    [round(word_rect.x0, 1), round(word_rect.y0, 1), round(word_rect.x1, 1), round(word_rect.y1, 1), word[4]]
+                )
 
             for b_idx, block_tuple in enumerate(blocks_raw):
                 b_type = block_tuple[6]
@@ -216,6 +229,8 @@ def extract_pdf(pdf_path: Path | str) -> ExtractionResult:
                 ]
                 text_hash = hashlib.sha256(b_text.encode("utf-8")).hexdigest()[:16]
                 block_id = f"p{page_num}_b{b_idx}"
+                block_lines = b_text.split("\n")
+                short_lines = sum(len(line) for line in block_lines) / len(block_lines) <= TABLE_LINE_LENGTH
 
                 extracted_blocks.append(
                     ExtractedBlock(
@@ -223,6 +238,7 @@ def extract_pdf(pdf_path: Path | str) -> ExtractionResult:
                         bbox=bbox,
                         text=b_text,
                         text_hash=text_hash,
+                        words=words_by_block.get(block_tuple[5], []) if short_lines else [],
                     )
                 )
 
